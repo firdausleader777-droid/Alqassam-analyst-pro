@@ -1,0 +1,22 @@
+{
+  "name": "Alqassam-pos cloud analyst",
+  "short_name": "Alqassam POS",
+  "description": "Platform Kasir Cloud Multi-Toko, Manajemen Stok, dan Analitik Penjualan Real-Time",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#090d16",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp",
+      "sizes": "192x192",
+      "type": "image/webp"
+    },
+    {
+      "src": "/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp",
+      "sizes": "512x512",
+      "type": "image/webp"
+    }
+  ]
+}
