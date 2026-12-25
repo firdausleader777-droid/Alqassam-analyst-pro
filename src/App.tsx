@@ -88,7 +88,6 @@ import { YearlyModalView } from './components/YearlyModalView';
 import { SuppliersView } from './components/SuppliersView';
 import { ImportExportView } from './components/ImportExportView';
 import { AiInsightView } from './components/AiInsightView';
-import { SupabaseGuideView } from './components/SupabaseGuideView';
 import { PrinterSettingsView } from './components/PrinterSettingsView';
 import { StoreSettingsView } from './components/StoreSettingsView';
 import { UsersView } from './components/UsersView';
@@ -437,7 +436,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
         userRole === 'cashier' ? 'kasir' : 'admin';
       const basePerms =
         mappedRole === 'admin'
-          ? [...ALL_MENU_IDS.filter((id) => (SAAS_CONFIG.isSaasMode && !isSuperAdmin ? id !== 'cloud' : true)), 'cashiers']
+          ? [...ALL_MENU_IDS, 'cashiers']
           : CASHIER_DEFAULT_MENU_IDS;
       return {
         username: authUser.email || currentMember.user_id,
@@ -1942,16 +1941,6 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
     { id: 'suppliers', label: 'Data Supplier', icon: Truck },
     { id: 'io', label: 'Import / Export & Backup', icon: FileSpreadsheet },
     { id: 'insight', label: 'AI Insight', icon: Sparkles },
-    ...(!branding.hideDatabaseMenu && (!SAAS_CONFIG.isSaasMode || isSuperAdmin)
-      ? [
-          {
-            id: 'cloud',
-            label: 'Panduan Supabase (SQL)',
-            icon: Database,
-            highlight: true
-          }
-        ]
-      : []),
     { id: 'printer', label: 'Setting Printer', icon: Printer },
     { id: 'settings', label: 'Identitas & Logo', icon: Settings },
     { id: 'users', label: 'Pengguna & Akses', icon: Users },
@@ -1961,7 +1950,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
     ...(authUser && isSuperAdmin
       ? [{ id: 'super_admin', label: 'Super Admin Lisensi', icon: Crown, highlight: true }]
       : [])
-  ], [lowStockCount, branding.hideDatabaseMenu, authUser, userRole, isSuperAdmin]);
+  ], [lowStockCount, authUser, userRole, isSuperAdmin]);
 
   // Filter menu navigasi berdasarkan izin hak akses yang ditentukan oleh Admin
   const navItems = useMemo(
@@ -2364,9 +2353,6 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           onSaveDevice={handleSaveDevice}
           supabaseConfig={supabaseConfig}
           onSaveSupabaseConfig={handleSaveSupabaseConfig}
-          onOpenSupabaseGuide={() => {
-            setIsDeviceModalOpen(false);
-          }}
           onTriggerSync={async () => {
             const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
             if (client) await syncAllDataFromCloud(client, false, effectiveStoreId);
@@ -2586,8 +2572,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
               </span>
             </button>
             <h1 className="text-sm sm:text-base font-bold text-white tracking-tight truncate max-w-[150px] sm:max-w-none">
-              {navItems.find((n) => n.id === currentPage)?.label ||
-                (currentPage === 'cloud' ? 'Panduan Supabase (SQL)' : 'Dashboard')}
+              {navItems.find((n) => n.id === currentPage)?.label || 'Dashboard'}
             </h1>
           </div>
 
@@ -3162,13 +3147,6 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
             />
           )}
 
-          {currentPage === 'cloud' && (
-            <SupabaseGuideView
-              supabaseConfig={supabaseConfig}
-              onSaveSupabaseConfig={handleSaveSupabaseConfig}
-            />
-          )}
-
           {currentPage === 'printer' && (
             <PrinterSettingsView
               printerConfig={printerConfig}
@@ -3183,7 +3161,6 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
             <StoreSettingsView
               branding={branding}
               onSaveBranding={updateBranding}
-              onNavigateToDatabase={() => setCurrentPage('cloud')}
             />
           )}
 
@@ -3258,7 +3235,6 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
         onSaveDevice={handleSaveDevice}
         supabaseConfig={supabaseConfig}
         onSaveSupabaseConfig={handleSaveSupabaseConfig}
-        onOpenSupabaseGuide={() => setCurrentPage('cloud')}
         onTriggerSync={async () => {
           const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
           if (client) await syncAllDataFromCloud(client, false, effectiveStoreId);

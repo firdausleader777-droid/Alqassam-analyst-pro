@@ -395,16 +395,10 @@ export function ImportExportView({
         <div className="mt-4 pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
             <div className="font-bold text-amber-400 flex items-center gap-1.5">
-              <span>{SAAS_CONFIG.isSaasMode ? '1. Sinkronisasi Cloud Otomatis' : '1. Skrip SQL Supabase'}</span>
+              <span>1. Sinkronisasi Cloud Otomatis</span>
             </div>
             <p className="text-[11px] text-slate-400 leading-normal">
-              {SAAS_CONFIG.isSaasMode ? (
-                'Data produk yang diimpor otomatis tersimpan ke akun toko Anda dan langsung tersedia di seluruh perangkat.'
-              ) : (
-                <>
-                  Pastikan skrip SQL di menu <b>Panduan Supabase</b> sudah pernah dijalankan di SQL Editor Supabase Anda (tabel <code className="text-slate-300 font-mono">products</code> sudah dibuat).
-                </>
-              )}
+              Data produk yang diimpor otomatis tersimpan ke akun toko Anda dan langsung tersedia di seluruh perangkat.
             </p>
           </div>
 
@@ -432,11 +426,7 @@ export function ImportExportView({
       <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 p-6 shadow-sm space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <Table className="h-5 w-5 text-amber-400" />
-              Template Impor Produk Sesuai Format Kolom Supabase
-            </h3>
-            <p className="text-xs text-slate-300 mt-1 max-w-2xl">
+            <p className="text-xs text-slate-300 max-w-2xl">
               Gunakan template resmi ini untuk mengisi data produk massal tanpa mengubah struktur tabel database.
               Kolom sesuai 100% dengan tabel <code className="text-amber-400 font-mono font-bold">public.products</code> Supabase:
               <br />
@@ -482,26 +472,6 @@ export function ImportExportView({
               <FileText className="h-4 w-4 text-sky-400" />
               <span>Contoh 5 Produk (.csv)</span>
             </button>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3.5 space-y-2 text-xs">
-          <div className="font-bold text-amber-300 flex items-center gap-1.5">
-            <Info className="h-4 w-4 text-amber-400 shrink-0" />
-            <span>Panduan: Mengapa Excel di Komputer Meminta Kredensial? (Solusi 1 Detik)</span>
-          </div>
-          <div className="text-[11px] text-slate-300 space-y-1.5 leading-relaxed">
-            <p>
-              • <b>Jika Excel menampilkan wizard "Dapatkan Data / Power Query" bertuliskan <i>"Pilih kredensial untuk menyambungkan"</i>:</b><br />
-              Cukup pilih opsi <span className="font-bold text-emerald-400">"Anonim" (Anonymous)</span> lalu klik tombol <span className="font-bold text-emerald-400">Sambungkan (Connect)</span>. File akan langsung terbuka dengan kolom rapi.
-            </p>
-            <p>
-              • <b>Jika muncul jendela pop-up Microsoft Office meminta <i>"Masuk / Sign in Akun Microsoft"</i>:</b><br />
-              Itu adalah jendela lisensi Microsoft Office di Windows Anda. Klik tanda silang [X] atau gunakan tombol hijau <span className="font-bold text-emerald-400">Excel (.xls Bebas Kredensial)</span> yang tidak pernah memicu pemeriksaan akun Microsoft.
-            </p>
-            <p>
-              • <b>Alternatif Gratis &amp; Langsung Terbuka:</b> Anda juga dapat membuka file dengan mengklik kanan &gt; <i>Open with &gt; Google Sheets</i> atau <i>WPS Office</i> tanpa perlu lisensi Office.
-            </p>
           </div>
         </div>
       </div>

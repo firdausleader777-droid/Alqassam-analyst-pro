@@ -7,14 +7,12 @@ import { Store, Image as ImageIcon, Save, Check, Upload, Shield, EyeOff, Eye, Gl
 interface StoreSettingsViewProps {
   branding: Branding;
   onSaveBranding: (branding: Branding) => void;
-  onNavigateToDatabase?: () => void;
 }
 
-export function StoreSettingsView({ branding, onSaveBranding, onNavigateToDatabase }: StoreSettingsViewProps) {
+export function StoreSettingsView({ branding, onSaveBranding }: StoreSettingsViewProps) {
   const [storeName, setStoreName] = useState(branding.storeName || SAAS_CONFIG.appName);
   const [appLogo, setAppLogo] = useState(branding.appLogo || '');
   const [storeLogo, setStoreLogo] = useState(branding.storeLogo || '');
-  const [hideDatabaseMenu, setHideDatabaseMenu] = useState(branding.hideDatabaseMenu ?? false);
   const [savedFeedback, setSavedFeedback] = useState(false);
 
   const handleAppLogoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -51,7 +49,7 @@ export function StoreSettingsView({ branding, onSaveBranding, onNavigateToDataba
       storeName: storeName.trim(),
       appLogo,
       storeLogo,
-      hideDatabaseMenu
+      hideDatabaseMenu: branding.hideDatabaseMenu
     });
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 2500);
@@ -169,60 +167,6 @@ export function StoreSettingsView({ branding, onSaveBranding, onNavigateToDataba
             </div>
           </div>
 
-          {/* 2. Pengaturan Visibilitas Menu Database (disembunyikan di mode komersial SaaS) */}
-          {!SAAS_CONFIG.isSaasMode && (
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Shield className="h-4 w-4 text-amber-400" />
-                  <span className="text-xs font-bold text-white">Privasi Menu Database (Supabase)</span>
-                </div>
-                {hideDatabaseMenu ? (
-                  <span className="text-[11px] font-semibold text-amber-400 bg-amber-400/10 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <EyeOff className="h-3 w-3" /> Tersembunyi
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded-full flex items-center gap-1">
-                    <Eye className="h-3 w-3" /> Tampil di Sidebar Admin
-                  </span>
-                )}
-              </div>
-
-              <label className="flex items-start gap-2.5 cursor-pointer select-none pt-1">
-                <input
-                  type="checkbox"
-                  checked={hideDatabaseMenu}
-                  onChange={(e) => setHideDatabaseMenu(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500/20"
-                />
-                <div className="text-xs text-slate-300">
-                  <span className="font-semibold text-white block">
-                    Sembunyikan menu &quot;Panduan Supabase (SQL)&quot; dari navigasi sidebar
-                  </span>
-                  <span className="text-slate-400 text-[11px] block mt-0.5 leading-relaxed">
-                    Catatan: Menu database ini <b>sudah 100% aman</b> dan otomatis tersembunyi dari akun kasir dan orang umum. 
-                    Mencentang opsi ini akan menyembunyikannya juga dari bilah menu Admin agar layar kerja harian lebih bersih.
-                  </span>
-                </div>
-              </label>
-
-              {hideDatabaseMenu && onNavigateToDatabase && (
-                <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                  <span className="text-[11px] text-slate-400">
-                    Perlu membuka panduan database saat tersembunyi?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onNavigateToDatabase}
-                    className="text-xs text-amber-400 hover:text-amber-300 font-semibold underline underline-offset-2"
-                  >
-                    Buka Menu Supabase Sekali Ini
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
           <div className="pt-3 border-t border-slate-800">
             <button
               type="submit"
@@ -315,53 +259,24 @@ export function StoreSettingsView({ branding, onSaveBranding, onNavigateToDataba
           </div>
         </div>
 
-        {/* 5. Kebijakan Privasi (info teknis AAB hanya tampil di luar mode SaaS) */}
-        {SAAS_CONFIG.isSaasMode ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-slate-300">
-            <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-emerald-400 shrink-0" />
-              <span>
-                Data operasional toko Anda tersimpan terpisah dan dilindungi sesuai{' '}
-                <b className="text-white">Kebijakan Privasi</b> {SAAS_CONFIG.appName}.
-              </span>
-            </div>
-            <a
-              href="/privacy.html"
-              target="_blank"
-              rel="noreferrer"
-              className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-            >
-              Baca Kebijakan Privasi <ExternalLink className="h-3 w-3" />
-            </a>
+        {/* Kebijakan Privasi */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-slate-300">
+          <div className="flex items-center gap-2">
+            <Shield className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>
+              Data operasional toko Anda tersimpan terpisah dan dilindungi sesuai{' '}
+              <b className="text-white">Kebijakan Privasi</b> {SAAS_CONFIG.appName}.
+            </span>
           </div>
-        ) : (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-2.5 text-xs text-slate-300">
-            <div className="flex items-center justify-between">
-              <div className="font-bold text-emerald-300 flex items-center gap-2">
-                <Shield className="h-4 w-4 text-emerald-400" />
-                Kesiapan Android Studio (.aab) &amp; Kebijakan Privasi Google Play
-              </div>
-              <a
-                href="/privacy.html"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 px-3 py-1 rounded-lg transition-colors inline-flex items-center gap-1 shadow-sm"
-              >
-                Buka /privacy.html <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-            <p className="leading-relaxed text-[11px]">
-              Jika Anda ingin membungkus aplikasi ini menjadi file <b>.aab (Android App Bundle)</b> di Android Studio (menggunakan WebView / Trusted Web Activity / Capacitor) untuk diunggah ke Google Play Console, gunakan tautan resmi:
-            </p>
-            <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-emerald-400 flex items-center justify-between">
-              <span>https://&lt;domain-anda&gt;/privacy.html</span>
-              <span className="text-[10px] text-slate-500 uppercase font-sans">Siap Pakai</span>
-            </div>
-            <p className="text-[10.5px] text-slate-400 leading-normal">
-              Halaman tersebut sudah memenuhi seluruh standar Google Play mengenai izin kamera (<code className="text-slate-300">android.permission.CAMERA</code>) untuk scan barcode tanpa merekam video, hak hapus data, serta perlindungan data multi-device.
-            </p>
-          </div>
-        )}
+          <a
+            href="/privacy.html"
+            target="_blank"
+            rel="noreferrer"
+            className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            Baca Kebijakan Privasi <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
       </div>
     </div>
   );

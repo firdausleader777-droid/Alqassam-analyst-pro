@@ -48,7 +48,6 @@ interface MultiDeviceModalProps {
   onSaveDevice: (device: DeviceConfig) => void;
   supabaseConfig: SupabaseConfig;
   onSaveSupabaseConfig: (cfg: SupabaseConfig) => void;
-  onOpenSupabaseGuide: () => void;
   onTriggerSync?: () => Promise<void>;
   activeStoreId?: string;
   activeUserId?: string;
@@ -72,7 +71,6 @@ export function MultiDeviceModal({
   onSaveDevice,
   supabaseConfig,
   onSaveSupabaseConfig,
-  onOpenSupabaseGuide,
   onTriggerSync,
   activeStoreId,
   activeUserId,
@@ -536,16 +534,6 @@ export function MultiDeviceModal({
                   Satu database untuk semua PC dan HP di toko Anda.
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenSupabaseGuide();
-                }}
-                className="text-[11px] text-amber-400 hover:underline inline-flex items-center gap-1"
-              >
-                Lihat Skrip SQL <ArrowRight className="h-3 w-3" />
-              </button>
             </div>
 
             <div className="space-y-2">

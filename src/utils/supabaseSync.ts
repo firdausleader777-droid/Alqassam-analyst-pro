@@ -1926,7 +1926,7 @@ export async function testSupabaseConnection(
     } else if (result.tables.products) {
       result.ok = true;
       result.message =
-        'Terhubung ke database, namun beberapa tabel (app_users/store_settings) belum ada. Jalankan skrip SQL di menu Panduan Supabase.';
+        'Terhubung ke database, namun beberapa tabel (app_users/store_settings) belum tersedia.';
     } else {
       result.ok = false;
       result.message = pErr?.message || 'Gagal membaca tabel dari Supabase. Cek URL dan Anon Key Anda.';

@@ -26,7 +26,6 @@ export const ALL_MENU_PERMISSIONS: MenuPermissionItem[] = [
   { id: 'suppliers', label: 'Data Supplier', description: 'Kontak dan alamat distributor/pemasok barang', category: 'manajemen' },
   { id: 'io', label: 'Import / Export Excel', description: 'Ekspor data ke file .xlsx dan impor massal produk', category: 'pengaturan' },
   { id: 'insight', label: 'AI Insight', description: 'Analisis pintar tren penjualan & evaluasi produk menipis', category: 'manajemen' },
-  { id: 'cloud', label: 'Panduan Supabase (SQL)', description: 'Skrip database cloud, skema SQL dan pengujian koneksi', category: 'pengaturan' },
   { id: 'printer', label: 'Setting Printer', description: 'Pengaturan printer lokal, lebar kertas, dan informasi struk', category: 'pengaturan' },
   { id: 'settings', label: 'Identitas & Logo', description: 'Nama toko, logo aplikasi, kop struk, dan privasi menu', category: 'pengaturan' },
   { id: 'users', label: 'Pengguna & Akses', description: 'Manajemen akun staf dan kontrol hak akses batasan menu', category: 'pengaturan' }
