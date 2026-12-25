@@ -152,18 +152,10 @@ export function buildThermalReceiptBuffer(
   append(ESCPOS.CODE_PAGE_USA);
   append(is80mm ? ESCPOS.LINE_SPACING_DEFAULT : ESCPOS.LINE_SPACING_COMPACT_58);
 
-  // 2. Set Heat Density (Deep Black Anti-Pudar)
-  if (darkness === 'ultra') {
-    append(ESCPOS.HEAT_ULTRA);
-    append(ESCPOS.DOUBLE_STRIKE_ON);
-    append(ESCPOS.BOLD_ON);
-  } else if (darkness === 'pekat') {
-    append(ESCPOS.HEAT_PEKAT);
-    append(ESCPOS.DOUBLE_STRIKE_ON);
+  // 2. Universal text emphasis (avoids non-standard ESC 7 'P' and ESC G 'G' leaking on 58mm/80mm printers)
+  if (darkness === 'ultra' || darkness === 'pekat') {
     append(ESCPOS.BOLD_ON);
   } else {
-    append(ESCPOS.HEAT_NORMAL);
-    append(ESCPOS.DOUBLE_STRIKE_OFF);
     append(ESCPOS.BOLD_OFF);
   }
 

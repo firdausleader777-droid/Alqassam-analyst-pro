@@ -40,27 +40,15 @@ export class EscPosBuilder {
   }
 
   /**
-   * Set Head Heating & Darkness Density (Ultra-black thermal receipts)
-   * Uses ESC 7 (heating dots, heat time, heat interval) + DC2 # (density) + GS ( K
+   * Set text emphasis using universal ESC/POS bold (ESC E).
+   * Avoids non-standard ESC 7 (0x50='P'), DC2 #, and ESC G (0x47='G') commands
+   * that leak literal characters (e.g. "PG", "p") on generic 58mm/80mm printers.
    */
   public setDarkness(level: ThermalDarkness = 'pekat'): this {
-    if (level === 'ultra') {
-      // 1. ESC 7 n1 n2 n3: Set heating parameters (Max heat time for deep black)
-      // n1 = 7 (64 dots), n2 = 250 (2500µs heating), n3 = 45 (450µs interval for sharp borders)
-      this.buffer.push(ESC, 0x37, 0x07, 0xfa, 0x2d);
-      // 2. DC2 # n: Density setting for POS-80 / Xprinter / Rongta (n=31 max density)
-      this.buffer.push(0x12, 0x23, 0x1f);
-      // 3. ESC G 1: Double-strike mode ON (ultra high saturation)
-      this.buffer.push(ESC, 0x47, 0x01);
-    } else if (level === 'pekat') {
-      // High density (Recommended for 80mm thermal receipts)
-      this.buffer.push(ESC, 0x37, 0x07, 0xbe, 0x28); // 1900µs heat
-      this.buffer.push(0x12, 0x23, 0x19); // Level 25 density
-      this.buffer.push(ESC, 0x47, 0x01); // Double strike
+    if (level === 'ultra' || level === 'pekat') {
+      this.buffer.push(ESC, 0x45, 0x01); // ESC E 1 (universal bold/emphasized)
     } else {
-      // Standard / factory default
-      this.buffer.push(ESC, 0x37, 0x07, 0x50, 0x02);
-      this.buffer.push(ESC, 0x47, 0x00);
+      this.buffer.push(ESC, 0x45, 0x00); // ESC E 0 (normal weight)
     }
     return this;
   }
@@ -389,13 +377,7 @@ export function formatReceiptEscPos(
   const buildSingleCopy = (includeDrawer: boolean): Uint8Array => {
     const builder = new EscPosBuilder();
 
-    // 1. Kick cash drawer if enabled (only on first copy)
-    if (includeDrawer && shouldOpenDrawer) {
-      builder.openCashDrawer(drawerPin);
-    }
-
-    // 2. Hardware initialization, compact pitch for 58mm, & Heat Density
-    builder.init();
+    // 1. Hardware initialization, compact pitch for 58mm, & universal emphasis
     builder.setCodePage(0);
     if (!is80mm) {
       builder.lineSpacing(22);
@@ -547,6 +529,11 @@ export function formatReceiptEscPos(
       builder.feed(feedLines);
     }
 
+    // Kick cash drawer at the very end so ESC p (0x70='p') can never appear before the store name
+    if (includeDrawer && shouldOpenDrawer) {
+      builder.openCashDrawer(drawerPin);
+    }
+
     return builder.build();
   };
 
@@ -582,11 +569,6 @@ export function formatTestReceiptEscPos(
 
   const builder = new EscPosBuilder();
 
-  if (printerConfig.openDrawer) {
-    builder.openCashDrawer(drawerPin);
-  }
-
-  builder.init();
   builder.setCodePage(0);
   if (!is80mm) {
     builder.lineSpacing(22);
@@ -636,6 +618,10 @@ export function formatTestReceiptEscPos(
     builder.cut(partialCut, feedLines);
   } else {
     builder.feed(feedLines);
+  }
+
+  if (printerConfig.openDrawer) {
+    builder.openCashDrawer(drawerPin);
   }
 
   return builder.build();
