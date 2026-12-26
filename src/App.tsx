@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import {
   Product,
   Transaction,
@@ -80,18 +80,6 @@ import { dispatchPrintTransaction } from './utils/printerManager';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
 import { ProductManagement } from './components/ProductManagement';
-import { PurchasesView } from './components/PurchasesView';
-import { StockOutView } from './components/StockOutView';
-import { ExpensesView } from './components/ExpensesView';
-import { ReportsView } from './components/ReportsView';
-import { YearlyModalView } from './components/YearlyModalView';
-import { SuppliersView } from './components/SuppliersView';
-import { ImportExportView } from './components/ImportExportView';
-import { AiInsightView } from './components/AiInsightView';
-import { PrinterSettingsView } from './components/PrinterSettingsView';
-import { StoreSettingsView } from './components/StoreSettingsView';
-import { UsersView } from './components/UsersView';
-import { BarcodeScannerModal } from './components/BarcodeScannerModal';
 import { ThermalReceipt } from './components/ThermalReceipt';
 import { MultiDeviceModal } from './components/MultiDeviceModal';
 import { A4GroceryInvoice } from './components/A4GroceryInvoice';
@@ -99,10 +87,32 @@ import { EditTransactionModal } from './components/EditTransactionModal';
 import { StoreProvider, useStore } from './contexts/StoreContext';
 import { StoreOnboarding } from './components/StoreOnboarding';
 import { LicenseGuard } from './components/LicenseGuard';
-import { CashierManagement } from './components/CashierManagement';
-import { SuperAdminView } from './components/SuperAdminView';
-import { PricingView } from './components/PricingView';
+
+// Lazy-loaded secondary views & heavy modules (speeds up initial load & Kasir POS)
+const PurchasesView = lazy(() => import('./components/PurchasesView').then((m) => ({ default: m.PurchasesView })));
+const StockOutView = lazy(() => import('./components/StockOutView').then((m) => ({ default: m.StockOutView })));
+const ExpensesView = lazy(() => import('./components/ExpensesView').then((m) => ({ default: m.ExpensesView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then((m) => ({ default: m.ReportsView })));
+const YearlyModalView = lazy(() => import('./components/YearlyModalView').then((m) => ({ default: m.YearlyModalView })));
+const SuppliersView = lazy(() => import('./components/SuppliersView').then((m) => ({ default: m.SuppliersView })));
+const ImportExportView = lazy(() => import('./components/ImportExportView').then((m) => ({ default: m.ImportExportView })));
+const AiInsightView = lazy(() => import('./components/AiInsightView').then((m) => ({ default: m.AiInsightView })));
+const PrinterSettingsView = lazy(() => import('./components/PrinterSettingsView').then((m) => ({ default: m.PrinterSettingsView })));
+const StoreSettingsView = lazy(() => import('./components/StoreSettingsView').then((m) => ({ default: m.StoreSettingsView })));
+const UsersView = lazy(() => import('./components/UsersView').then((m) => ({ default: m.UsersView })));
+const BarcodeScannerModal = lazy(() => import('./components/BarcodeScannerModal').then((m) => ({ default: m.BarcodeScannerModal })));
+const CashierManagement = lazy(() => import('./components/CashierManagement').then((m) => ({ default: m.CashierManagement })));
+const SuperAdminView = lazy(() => import('./components/SuperAdminView').then((m) => ({ default: m.SuperAdminView })));
+const PricingView = lazy(() => import('./components/PricingView').then((m) => ({ default: m.PricingView })));
 import { SAAS_CONFIG } from './config/saasConfig';
+import {
+  AutoBackupSettings,
+  getAutoBackupSettings,
+  saveAutoBackupSettings,
+  isAutoBackupDue,
+  createAutoBackupSnapshot,
+  downloadSnapshotJson
+} from './utils/autoBackup';
 
 import {
   LayoutDashboard,
@@ -256,7 +266,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   const effectiveCashierId = authUser?.id || undefined;
   // Database States
   const [products, setProducts] = useState<Product[]>(() => {
-    const saved = DB.get<Product[]>('products', DEFAULT_PRODUCTS);
+    const saved = DB.get<Product[]>('products', SAAS_CONFIG.isSaasMode ? [] : DEFAULT_PRODUCTS);
     const batchCache = getProductBatchesCache();
     return saved.map((p) => {
       const withMin = {
@@ -290,7 +300,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   );
 
   const [suppliers, setSuppliers] = useState<Supplier[]>(() =>
-    DB.get<Supplier[]>('suppliers', DEFAULT_SUPPLIERS)
+    DB.get<Supplier[]>('suppliers', SAAS_CONFIG.isSaasMode ? [] : DEFAULT_SUPPLIERS)
   );
 
   const [users, setUsers] = useState<User[]>(() => {
@@ -317,6 +327,22 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   const [openingBalances, setOpeningBalances] = useState<Record<string, number>>(() =>
     DB.get<Record<string, number>>('openingBalances', {})
   );
+
+  // Automatic Backup Scheduler State (per-store IndexedDB snapshots)
+  const [autoBackupSettings, setAutoBackupSettings] = useState<AutoBackupSettings>(() =>
+    getAutoBackupSettings(effectiveStoreId)
+  );
+  const [autoBackupRefreshToken, setAutoBackupRefreshToken] = useState(0);
+  const autoBackupRunningRef = useRef(false);
+  const latestBackupPayloadRef = useRef<() => BackupPayload>(() => ({
+    version: '2.0',
+    timestamp: new Date().toISOString(),
+    storeName: '',
+    products: [],
+    transactions: [],
+    purchases: [],
+    suppliers: []
+  }));
 
   // Multi-Device & Supabase States
   const [currentDevice, setCurrentDevice] = useState<DeviceConfig>(() =>
@@ -1386,7 +1412,130 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   };
 
   // Full Database Backup & Restore Handler
+  // Keep auto-backup payload builder fresh without restarting the interval timer
+  useEffect(() => {
+    latestBackupPayloadRef.current = () => ({
+      version: '2.0',
+      timestamp: new Date().toISOString(),
+      storeName: currentStore?.name || branding.storeName || SAAS_CONFIG.appName,
+      products,
+      transactions,
+      purchases,
+      stockOuts,
+      expenses,
+      suppliers,
+      users,
+      branding,
+      printerConfig,
+      openingBalances
+    });
+  }, [
+    currentStore?.name,
+    branding,
+    products,
+    transactions,
+    purchases,
+    stockOuts,
+    expenses,
+    suppliers,
+    users,
+    printerConfig,
+    openingBalances
+  ]);
+
+  // Reload backup settings whenever active store changes
+  useEffect(() => {
+    setAutoBackupSettings(getAutoBackupSettings(effectiveStoreId));
+    setAutoBackupRefreshToken((n) => n + 1);
+  }, [effectiveStoreId]);
+
+  const handleChangeAutoBackupSettings = useCallback(
+    (next: AutoBackupSettings) => {
+      const saved = saveAutoBackupSettings(effectiveStoreId, next);
+      setAutoBackupSettings(saved);
+    },
+    [effectiveStoreId]
+  );
+
+  const runAutoBackup = useCallback(
+    async (reason: 'auto' | 'manual' | 'pre-restore') => {
+      if (autoBackupRunningRef.current && reason === 'auto') return;
+      autoBackupRunningRef.current = true;
+      const latestSettings = getAutoBackupSettings(effectiveStoreId);
+      try {
+        const payload = latestBackupPayloadRef.current();
+        const record = await createAutoBackupSnapshot(
+          effectiveStoreId,
+          payload,
+          reason,
+          latestSettings.maxSnapshots
+        );
+        if (reason === 'auto' && latestSettings.autoDownloadJson) {
+          downloadSnapshotJson(record);
+        }
+        const updatedSettings = saveAutoBackupSettings(effectiveStoreId, {
+          ...latestSettings,
+          lastBackupAt: record.createdAt,
+          lastBackupStatus: 'ok',
+          lastBackupError: undefined
+        });
+        setAutoBackupSettings(updatedSettings);
+        setAutoBackupRefreshToken((n) => n + 1);
+        if (reason === 'auto') {
+          setRealtimeNotification('Backup otomatis toko berhasil disimpan.');
+          setTimeout(() => setRealtimeNotification(null), 3500);
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Gagal membuat backup otomatis.';
+        const updatedSettings = saveAutoBackupSettings(effectiveStoreId, {
+          ...latestSettings,
+          lastBackupStatus: 'error',
+          lastBackupError: errMsg
+        });
+        setAutoBackupSettings(updatedSettings);
+        if (reason === 'manual') throw err;
+      } finally {
+        autoBackupRunningRef.current = false;
+      }
+    },
+    [effectiveStoreId]
+  );
+
+  // Automatic backup check on load (8s delay) and every 60 seconds
+  useEffect(() => {
+    if (SAAS_CONFIG.isSaasMode && (!authUser || !activeStoreId)) return;
+
+    const checkAndRun = () => {
+      const current = getAutoBackupSettings(effectiveStoreId);
+      if (!current.enabled) return;
+      if (isAutoBackupDue(current)) {
+        void runAutoBackup('auto');
+      }
+    };
+
+    const startupTimer = window.setTimeout(checkAndRun, 8000);
+    const interval = window.setInterval(checkAndRun, 60_000);
+    return () => {
+      window.clearTimeout(startupTimer);
+      window.clearInterval(interval);
+    };
+  }, [authUser, activeStoreId, effectiveStoreId, runAutoBackup]);
+
   const handleRestoreBackup = async (backup: BackupPayload, mode: 'replace' | 'merge') => {
+    // Save a safety pre-restore snapshot so accidental restores can always be undone
+    try {
+      const latestSettings = getAutoBackupSettings(effectiveStoreId);
+      await createAutoBackupSnapshot(
+        effectiveStoreId,
+        latestBackupPayloadRef.current(),
+        'pre-restore',
+        latestSettings.maxSnapshots
+      );
+      setAutoBackupRefreshToken((n) => n + 1);
+    } catch {
+      // Proceed even if browser storage refuses pre-restore snapshot
+    }
+
     if (mode === 'replace') {
       if (backup.products && Array.isArray(backup.products)) {
         updateProducts(backup.products);
@@ -1586,15 +1735,22 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
       const confirmText = prompt('Ketik "RESET" dengan huruf besar untuk mengonfirmasi:');
       if (confirmText === 'RESET') {
         const resetAdmin = DEFAULT_USERS.filter((u) => u.username === 'admin');
-        updateProducts(DEFAULT_PRODUCTS);
+        const currentYear = new Date().getFullYear().toString();
+        updateProducts(SAAS_CONFIG.isSaasMode ? [] : DEFAULT_PRODUCTS);
         updateTransactions([]);
         updatePurchases([]);
         updateStockOuts([]);
         updateExpenses([]);
-        updateSuppliers(DEFAULT_SUPPLIERS);
+        updateSuppliers(SAAS_CONFIG.isSaasMode ? [] : DEFAULT_SUPPLIERS);
         updateUsers(resetAdmin);
-        updateOpeningBalances(new Date().getFullYear().toString(), 0);
-        alert('Semua data berhasil di-reset.');
+        if (SAAS_CONFIG.isSaasMode) {
+          const updatedBalances = { ...openingBalances, [currentYear]: 0 };
+          setOpeningBalances(updatedBalances);
+          DB.set('openingBalances', updatedBalances);
+        } else {
+          updateOpeningBalances(currentYear, 0);
+        }
+        alert('Data lokal perangkat berhasil di-reset.');
         setCurrentPage('dashboard');
       }
     }
@@ -2005,13 +2161,15 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   // -------------------------------------------------------------
   if (showPricingPage) {
     return (
-      <PricingView
-        onGoToLogin={() => closePricingPage('saas_login')}
-        onGoToRegister={() => closePricingPage('saas_register')}
-        onBackToApp={activeSessionUser ? () => closePricingPage() : undefined}
-        currentStoreName={currentStore?.name || null}
-        currentStoreId={currentStore?.id || null}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-xs text-slate-400">Memuat halaman harga...</div>}>
+        <PricingView
+          onGoToLogin={() => closePricingPage('saas_login')}
+          onGoToRegister={() => closePricingPage('saas_register')}
+          onBackToApp={activeSessionUser ? () => closePricingPage() : undefined}
+          currentStoreName={currentStore?.name || null}
+          currentStoreId={currentStore?.id || null}
+        />
+      </Suspense>
     );
   }
 
@@ -2694,6 +2852,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
             onOpenReports={() => setCurrentPage('reports')}
             onOpenPricing={openPricingPage}
           >
+          <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Memuat halaman...</div>}>
           {currentPage === 'dashboard' && (
             <DashboardView
               products={products}
@@ -3051,6 +3210,13 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
               openingBalances={openingBalances}
               onRestoreBackup={handleRestoreBackup}
               isCloudConnected={Boolean(supabaseConfig.connected)}
+              activeStoreId={effectiveStoreId}
+              autoBackupSettings={autoBackupSettings}
+              onChangeAutoBackupSettings={handleChangeAutoBackupSettings}
+              onRunAutoBackupNow={async () => {
+                await runAutoBackup('manual');
+              }}
+              autoBackupRefreshToken={autoBackupRefreshToken}
               onImportProducts={async (newProds) => {
                 // Read from DB storage to avoid any stale closure
                 const baseList = DB.get<Product[]>('products', products) || products;
@@ -3180,6 +3346,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           {currentPage === 'super_admin' && authUser && isSuperAdmin && (
             <SuperAdminView />
           )}
+          </Suspense>
           </LicenseGuard>
         </main>
       </div>
@@ -3187,20 +3354,24 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
       {/* -------------------------------------------------------------
           4. MODALS: Barcode Scanner, Thermal Receipt & MultiDevice
       ------------------------------------------------------------- */}
-      <BarcodeScannerModal
-        isOpen={isScannerOpen}
-        onClose={() => setIsScannerOpen(false)}
-        onScan={handleScanCode}
-        products={products}
-        continuous={scannerTarget === 'cart'}
-        title={
-          scannerTarget === 'cart'
-            ? 'Scan Barcode Kasir'
-            : scannerTarget === 'purchase'
-            ? 'Scan Barcode Pembelian Masuk'
-            : 'Scan Barcode Produk'
-        }
-      />
+      {isScannerOpen && (
+        <Suspense fallback={null}>
+          <BarcodeScannerModal
+            isOpen={isScannerOpen}
+            onClose={() => setIsScannerOpen(false)}
+            onScan={handleScanCode}
+            products={products}
+            continuous={scannerTarget === 'cart'}
+            title={
+              scannerTarget === 'cart'
+                ? 'Scan Barcode Kasir'
+                : scannerTarget === 'purchase'
+                ? 'Scan Barcode Pembelian Masuk'
+                : 'Scan Barcode Produk'
+            }
+          />
+        </Suspense>
+      )}
 
       <ThermalReceipt
         transaction={currentReceipt}

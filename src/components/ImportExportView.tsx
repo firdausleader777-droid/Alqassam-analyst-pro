@@ -24,6 +24,8 @@ import {
   exportFullDatabaseBackup,
   downloadSampleProductTemplate
 } from '../utils/storage';
+import { AutoBackupSettings } from '../utils/autoBackup';
+import { AutoBackupPanel } from './AutoBackupPanel';
 import {
   FileSpreadsheet,
   Download,
@@ -58,6 +60,11 @@ interface ImportExportViewProps {
   onRestoreBackup?: (backup: BackupPayload, mode: 'replace' | 'merge') => void;
   onResetDatabase: () => void;
   isCloudConnected?: boolean;
+  activeStoreId?: string;
+  autoBackupSettings?: AutoBackupSettings;
+  onChangeAutoBackupSettings?: (next: AutoBackupSettings) => void;
+  onRunAutoBackupNow?: (reason: 'manual') => Promise<void>;
+  autoBackupRefreshToken?: number;
 }
 
 export function ImportExportView({
@@ -74,7 +81,12 @@ export function ImportExportView({
   onImportProducts,
   onRestoreBackup,
   onResetDatabase,
-  isCloudConnected = false
+  isCloudConnected = false,
+  activeStoreId,
+  autoBackupSettings,
+  onChangeAutoBackupSettings,
+  onRunAutoBackupNow,
+  autoBackupRefreshToken = 0
 }: ImportExportViewProps) {
   const [isImporting, setIsImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<{
@@ -857,8 +869,19 @@ export function ImportExportView({
         )}
       </div>
 
+      {/* 3B. BACKUP OTOMATIS TERJADWAL */}
+      {autoBackupSettings && onChangeAutoBackupSettings && onRunAutoBackupNow && (
+        <AutoBackupPanel
+          storeId={activeStoreId}
+          settings={autoBackupSettings}
+          onChangeSettings={onChangeAutoBackupSettings}
+          onRunBackupNow={onRunAutoBackupNow}
+          onRestoreBackup={onRestoreBackup}
+          refreshToken={autoBackupRefreshToken}
+        />
+      )}
 
-      {/* 3. IMPORT SECTION */}
+      {/* 4. IMPORT SECTION */}
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-sm space-y-4">
         <h3 className="text-base font-bold text-white flex items-center gap-2">
           <Upload className="h-5 w-5 text-sky-400" />
@@ -910,23 +933,25 @@ export function ImportExportView({
         )}
       </div>
 
-      {/* 4. DANGER ZONE / RESET */}
-      <div className="rounded-2xl border border-rose-500/20 bg-rose-950/10 p-6 shadow-sm space-y-3">
-        <h3 className="text-sm font-bold text-rose-400 flex items-center gap-2">
-          <AlertOctagon className="h-4 w-4" />
-          Zona Bahaya: Reset Database Lokal
-        </h3>
-        <p className="text-xs text-slate-400">
-          Menghapus seluruh transaksi, produk, dan supplier yang tersimpan di perangkat ini. 
-          Pastikan Anda sudah mengekspor data cadangan sebelum melakukan tindakan ini.
-        </p>
-        <button
-          onClick={onResetDatabase}
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-4 py-2 text-xs font-semibold transition-colors"
-        >
-          Reset Seluruh Database Toko
-        </button>
-      </div>
+      {/* 5. DANGER ZONE / RESET (hanya tampil di luar mode komersial SaaS) */}
+      {!SAAS_CONFIG.isSaasMode && (
+        <div className="rounded-2xl border border-rose-500/20 bg-rose-950/10 p-6 shadow-sm space-y-3">
+          <h3 className="text-sm font-bold text-rose-400 flex items-center gap-2">
+            <AlertOctagon className="h-4 w-4" />
+            Zona Bahaya: Reset Database Lokal
+          </h3>
+          <p className="text-xs text-slate-400">
+            Menghapus seluruh transaksi, produk, dan supplier yang tersimpan di perangkat ini. 
+            Pastikan Anda sudah mengekspor data cadangan sebelum melakukan tindakan ini.
+          </p>
+          <button
+            onClick={onResetDatabase}
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-4 py-2 text-xs font-semibold transition-colors"
+          >
+            Reset Seluruh Database Toko
+          </button>
+        </div>
+      )}
     </div>
   );
 }
