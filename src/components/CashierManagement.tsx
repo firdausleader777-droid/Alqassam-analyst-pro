@@ -88,6 +88,10 @@ export function CashierManagement() {
       } catch {
         // ignore JSON parse error
       }
+      if (/failed to send a request to the edge function/i.test(detail)) {
+        detail =
+          'Tidak dapat terhubung ke layanan kelola kasir dari domain ini. Pastikan aplikasi dibuka dari domain produksi resmi yang terdaftar di ALLOWED_ORIGINS Supabase dan fungsi manage-cashier sudah aktif.';
+      }
       throw new Error(detail);
     }
 

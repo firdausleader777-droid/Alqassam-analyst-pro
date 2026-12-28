@@ -108,6 +108,10 @@ export function SuperAdminView() {
         } catch {
           // ignore JSON parse failure
         }
+        if (/failed to send a request to the edge function/i.test(detail)) {
+          detail =
+            'Tidak dapat terhubung ke layanan lisensi dari domain ini. Pastikan Anda membuka panel Super Admin dari domain produksi resmi yang terdaftar di ALLOWED_ORIGINS Supabase, dan fungsi manage-license sudah aktif.';
+        }
         throw new Error(detail);
       }
       if (data && data.success === false) {

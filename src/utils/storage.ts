@@ -251,14 +251,20 @@ export function exportProductsToExcel(products: Product[], format: 'xlsx' | 'xls
   saveWorkbook(wb, `produk_supabase_${getLocalDateKey()}.${ext}`, bookType);
 }
 
+function sanitizeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export function exportProductsToCSV(products: Product[]): void {
   const header = ['id', 'name', 'sku', 'barcode', 'category', 'stock', 'min_stock', 'buy', 'retail', 'grosir', 'grosir_min'];
   const rows = products.map((p) => [
-    `"${p.id}"`,
-    `"${(p.name || '').replace(/"/g, '""')}"`,
-    `"${(p.sku || '').replace(/"/g, '""')}"`,
-    `"${(p.barcode || '').replace(/"/g, '""')}"`,
-    `"${(p.category || 'Umum').replace(/"/g, '""')}"`,
+    sanitizeCsvCell(p.id),
+    sanitizeCsvCell(p.name),
+    sanitizeCsvCell(p.sku),
+    sanitizeCsvCell(p.barcode),
+    sanitizeCsvCell(p.category || 'Umum'),
     p.stock,
     p.minStock ?? 5,
     p.buy,
@@ -294,15 +300,15 @@ export function exportTransactionsToExcel(transactions: Transaction[], format: '
 export function exportTransactionsToCSV(transactions: Transaction[]): void {
   const header = ['id', 'date', 'cashier', 'mode', 'subtotal', 'discount', 'total', 'profit', 'items'];
   const rows = transactions.map((t) => [
-    `"${t.id}"`,
-    `"${new Date(t.date).toLocaleString('id-ID')}"`,
-    `"${t.cashier}"`,
-    `"${t.mode}"`,
+    sanitizeCsvCell(t.id),
+    sanitizeCsvCell(new Date(t.date).toLocaleString('id-ID')),
+    sanitizeCsvCell(t.cashier),
+    sanitizeCsvCell(t.mode),
     t.subtotal || t.total,
     t.discount || 0,
     t.total,
     t.profit,
-    `"${t.items.map((i) => `${i.name} (x${i.qty})`).join('; ').replace(/"/g, '""')}"`
+    sanitizeCsvCell(t.items.map((i) => `${i.name} (x${i.qty})`).join('; '))
   ]);
   const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
   saveCSV(csv, `transaksi_${getLocalDateKey()}.csv`);

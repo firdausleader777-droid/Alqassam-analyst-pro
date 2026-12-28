@@ -50,6 +50,7 @@ export function ReportsView({
   const [searchTrxQuery, setSearchTrxQuery] = useState('');
   const [isFetchingCloud, setIsFetchingCloud] = useState(false);
   const [cloudFeedback, setCloudFeedback] = useState<string | null>(null);
+  const [pendingVoidId, setPendingVoidId] = useState<string | null>(null);
 
   // Available devices in transactions
   const uniqueDevices = useMemo(() => {
@@ -429,20 +430,39 @@ export function ReportsView({
                         </button>
                       )}
 
-                      {/* Admin Void Transaction */}
+                      {/* Admin Void Transaction (inline confirmation, no window.confirm) */}
                       {currentUser?.role === 'admin' && onVoidTransaction && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm(`Yakin batalkan (void) nota transaksi ${t.id}? Seluruh stok produk akan dikembalikan.`)) {
-                              onVoidTransaction(t);
-                            }
-                          }}
-                          title="Batalkan (Void) Nota & Kembalikan Stok"
-                          className="p-1 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 text-[11px] transition cursor-pointer border border-slate-700 hover:border-rose-500/40"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        pendingVoidId === t.id ? (
+                          <div className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-950/70 px-1.5 py-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPendingVoidId(null);
+                                onVoidTransaction(t);
+                              }}
+                              className="text-[10px] font-bold text-rose-300 hover:text-white cursor-pointer"
+                            >
+                              Ya, Void
+                            </button>
+                            <span className="text-slate-600">|</span>
+                            <button
+                              type="button"
+                              onClick={() => setPendingVoidId(null)}
+                              className="text-[10px] font-medium text-slate-300 hover:text-white cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingVoidId(t.id)}
+                            title="Batalkan (Void) Nota & Kembalikan Stok"
+                            className="p-1 rounded bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 text-[11px] transition cursor-pointer border border-slate-700 hover:border-rose-500/40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
                       )}
                     </div>
                   </td>

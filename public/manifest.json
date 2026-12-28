@@ -9,14 +9,10 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp",
-      "sizes": "192x192",
-      "type": "image/webp"
-    },
-    {
-      "src": "/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp",
-      "sizes": "512x512",
-      "type": "image/webp"
+      "src": "/assets/alqassam-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
     }
   ]
 }

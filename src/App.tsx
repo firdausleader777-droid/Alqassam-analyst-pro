@@ -494,6 +494,31 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   const lastSyncAttemptAtRef = useRef<number>(0);
   const prevStoreIdRef = useRef<string | null>(null);
 
+  const clearLocalTenantData = useCallback(() => {
+    DB.remove('last_product_sync_time');
+    DB.remove('last_transaction_sync_time');
+    DB.remove('last_purchase_sync_time');
+    DB.remove('last_expense_sync_time');
+    DB.remove('last_stock_out_sync_time');
+    DB.remove('has_seeded_cloud_products');
+
+    setProducts([]);
+    DB.set('products', []);
+    setTransactions([]);
+    DB.set('transactions', []);
+    setPurchases([]);
+    DB.set('purchases', []);
+    setStockOuts([]);
+    DB.set('stockOuts', []);
+    setExpenses([]);
+    DB.set('expenses', []);
+    setSuppliers([]);
+    DB.set('suppliers', []);
+    setOpeningBalances({});
+    DB.set('openingBalances', {});
+    DB.remove('purchaseOrderSheet');
+  }, []);
+
   // Reset tenant caches cleanly when switching branches/stores
   useEffect(() => {
     if (!activeStoreId) {
@@ -502,29 +527,11 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
     }
 
     if (prevStoreIdRef.current && prevStoreIdRef.current !== activeStoreId) {
-      DB.remove('last_product_sync_time');
-      DB.remove('last_transaction_sync_time');
-      DB.remove('last_purchase_sync_time');
-      DB.remove('last_expense_sync_time');
-      DB.remove('last_stock_out_sync_time');
-      DB.remove('has_seeded_cloud_products');
-
-      setProducts([]);
-      DB.set('products', []);
-      setTransactions([]);
-      DB.set('transactions', []);
-      setPurchases([]);
-      DB.set('purchases', []);
-      setStockOuts([]);
-      DB.set('stockOuts', []);
-      setExpenses([]);
-      DB.set('expenses', []);
-      setOpeningBalances({});
-      DB.set('openingBalances', {});
+      clearLocalTenantData();
     }
 
     prevStoreIdRef.current = activeStoreId;
-  }, [activeStoreId]);
+  }, [activeStoreId, clearLocalTenantData]);
 
   // Keep store name synced with active SaaS store
   useEffect(() => {
@@ -1720,6 +1727,11 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   const handleLogout = async () => {
     setCurrentUser(null);
     DB.remove('session');
+    if (SAAS_CONFIG.isSaasMode || authUser) {
+      // Prevent previous account's cached store data from flashing for the next user on shared devices
+      // Note: printerConfig and currentDevice remain preserved locally.
+      clearLocalTenantData();
+    }
     if (authUser) {
       await storeLogout();
     }
@@ -2208,9 +2220,9 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           <div className="flex flex-col items-center text-center mb-6">
             <div className="h-20 w-20 rounded-2xl bg-[#07151d] border border-slate-700/60 shadow-xl overflow-hidden flex items-center justify-center mb-3">
               <img
-                src={branding.appLogo || '/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp'}
+                src={branding.appLogo || '/assets/alqassam-logo.svg'}
                 alt="Logo Alqassam POS Analyst"
-                className="h-full w-full object-cover scale-[1.18]"
+                className="h-full w-full object-cover"
               />
             </div>
             <h1 className="text-xl font-black tracking-tight text-white">
@@ -2563,9 +2575,9 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-[#07151d] border border-slate-700/60 flex items-center justify-center shadow-md overflow-hidden shrink-0">
               <img
-                src={branding.appLogo || '/assets/aistudio/watermarked_img_11888033246700660393_588841e3.webp'}
+                src={branding.appLogo || '/assets/alqassam-logo.svg'}
                 alt="Logo"
-                className="h-full w-full object-cover scale-[1.18]"
+                className="h-full w-full object-cover"
               />
             </div>
             <div className="min-w-0">
