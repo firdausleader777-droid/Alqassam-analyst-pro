@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from 'react';
 import type { SupabaseClient, User as AuthUser } from '@supabase/supabase-js';
@@ -139,6 +140,7 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
+  const loadSeqRef = useRef<number>(0);
 
   const persistActiveStoreId = useCallback((storeId: string | null) => {
     setActiveStoreId(storeId);
@@ -154,10 +156,13 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
   }, []);
 
   const loadMemberships = useCallback(
-    async (authUser: AuthUser | null) => {
+    async (authUser: AuthUser | null, allowRetry = true): Promise<void> => {
+      const seq = ++loadSeqRef.current;
+
       if (!client || !authUser) {
         setMemberships([]);
         setIsSuperAdmin(false);
+        setError(null);
         setLoading(false);
         return;
       }
@@ -166,28 +171,66 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
       setError(null);
 
       try {
+        // Pastikan JWT session aktif & terpasang sebelum query ke tabel terlindungi RLS
+        // agar request tidak pernah terkirim dengan role `anon`.
+        let { data: sessionData } = await client.auth.getSession();
+        let activeSession = sessionData?.session ?? null;
+
+        if (
+          !activeSession?.access_token ||
+          (activeSession.expires_at && activeSession.expires_at * 1000 <= Date.now() + 5000)
+        ) {
+          const { data: refreshed, error: refreshErr } =
+            await client.auth.refreshSession();
+          if (refreshErr || !refreshed?.session?.access_token) {
+            if (seq === loadSeqRef.current) {
+              setUser(null);
+              setMemberships([]);
+              setIsSuperAdmin(false);
+              persistActiveStoreId(null);
+            }
+            return;
+          }
+          activeSession = refreshed.session;
+        }
+
+        if (!activeSession?.access_token || activeSession.user.id !== authUser.id) {
+          if (seq === loadSeqRef.current) {
+            setMemberships([]);
+            setIsSuperAdmin(false);
+          }
+          return;
+        }
+
         // Cek apakah user adalah Super Admin (aman jika tabel 003 belum dijalankan)
         try {
           const { data: saRow, error: saErr } = await client
             .from('super_admins')
             .select('user_id')
-            .eq('user_id', authUser.id)
+            .eq('user_id', activeSession.user.id)
             .maybeSingle();
-          setIsSuperAdmin(!saErr && Boolean(saRow?.user_id));
+          if (seq === loadSeqRef.current) {
+            setIsSuperAdmin(!saErr && Boolean(saRow?.user_id));
+          }
         } catch {
-          setIsSuperAdmin(false);
+          if (seq === loadSeqRef.current) {
+            setIsSuperAdmin(false);
+          }
         }
+
         // Query store_members & stores secara terpisah agar tidak gagal karena
         // nama foreign-key embed atau kolom opsional berbeda di DB live
         const { data: memberRows, error: memberErr } = await client
           .from('store_members')
           .select('id, store_id, user_id, full_name, role, is_active')
-          .eq('user_id', authUser.id)
+          .eq('user_id', activeSession.user.id)
           .eq('is_active', true);
 
         if (memberErr) {
           throw memberErr;
         }
+
+        if (seq !== loadSeqRef.current) return;
 
         if (!memberRows || memberRows.length === 0) {
           setMemberships([]);
@@ -207,6 +250,8 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
         if (storeErr) {
           throw storeErr;
         }
+
+        if (seq !== loadSeqRef.current) return;
 
         const storeMap = new Map<string, StoreRecord>();
         for (const raw of storeRows ?? []) {
@@ -262,14 +307,49 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
           persistActiveStoreId(matched ? matched.store_id : normalized[0].store_id);
         }
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
+
+        const pgErr = err as { code?: string; message?: string; hint?: string } | null;
+        const isAnonPermDenied =
+          pgErr?.code === '42501' &&
+          (/to anon/i.test(String(pgErr?.hint || '')) ||
+            /permission denied/i.test(String(pgErr?.message || '')));
+
+        if (isAnonPermDenied && allowRetry) {
+          const { data: refreshed, error: refreshErr } =
+            await client.auth.refreshSession();
+          if (!refreshErr && refreshed?.session?.user && refreshed.session.access_token) {
+            setUser(refreshed.session.user);
+            await loadMemberships(refreshed.session.user, false);
+            return;
+          }
+        }
+
+        if (isAnonPermDenied) {
+          console.warn('StoreContext session expired or unauthenticated; clearing local auth state.');
+          setError('Sesi login telah berakhir atau belum terautentikasi. Silakan masuk kembali.');
+          setUser(null);
+          setMemberships([]);
+          setIsSuperAdmin(false);
+          persistActiveStoreId(null);
+          try {
+            await client.auth.signOut({ scope: 'local' });
+          } catch {
+            // ignore signOut error
+          }
+          return;
+        }
+
         const msg =
-          err && typeof err === 'object' && 'message' in err
-            ? String((err as { message: unknown }).message)
+          pgErr && typeof pgErr === 'object' && 'message' in pgErr
+            ? String(pgErr.message)
             : 'Gagal memuat daftar toko.';
         console.error('StoreContext loadMemberships error:', err);
         setError(msg);
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [client, persistActiveStoreId]
@@ -283,9 +363,10 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
 
     let isMounted = true;
 
-    client.auth.getUser().then(({ data }) => {
+    client.auth.getSession().then(({ data }) => {
       if (!isMounted) return;
-      const authUser = data?.user ?? null;
+      const activeSession = data?.session ?? null;
+      const authUser = activeSession?.access_token ? activeSession.user : null;
       setUser(authUser);
       void loadMemberships(authUser);
     });
@@ -294,7 +375,7 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
       data: { subscription }
     } = client.auth.onAuthStateChange((_event, session) => {
       if (!isMounted) return;
-      const nextUser = session?.user ?? null;
+      const nextUser = session?.access_token ? session.user : null;
       setUser(nextUser);
       void loadMemberships(nextUser);
     });
@@ -316,10 +397,12 @@ export function StoreProvider({ children, supabaseClient }: StoreProviderProps) 
 
   const refreshStores = useCallback(async () => {
     if (!client) return;
-    const { data } = await client.auth.getUser();
-    const authUser = data?.user ?? user;
+    const { data } = await client.auth.getSession();
+    const activeSession = data?.session ?? null;
+    const authUser = activeSession?.access_token ? activeSession.user : null;
+    setUser(authUser);
     await loadMemberships(authUser);
-  }, [client, loadMemberships, user]);
+  }, [client, loadMemberships]);
 
   const signInWithEmail = useCallback(
     async (

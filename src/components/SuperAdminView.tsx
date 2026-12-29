@@ -13,7 +13,9 @@ import {
   X,
   Crown,
   Users,
-  Clock
+  Clock,
+  Trash2,
+  ShieldCheck
 } from 'lucide-react';
 import {
   useStore,
@@ -37,6 +39,7 @@ interface ManagedStoreRow {
   owner_name: string;
   owner_email?: string | null;
   last_login_at?: string | null;
+  is_super_admin_store?: boolean;
   product_count?: number;
   transaction_count?: number;
   last_transaction_at?: string | null;
@@ -89,6 +92,11 @@ export function SuperAdminView() {
   const [editMaxCashiers, setEditMaxCashiers] = useState<number>(2);
   const [editExpiryDate, setEditExpiryDate] = useState<string>('');
 
+  // Delete confirmation modal state
+  const [deletingStore, setDeletingStore] = useState<ManagedStoreRow | null>(null);
+  const [confirmDeleteName, setConfirmDeleteName] = useState('');
+  const [deleteAuthUsers, setDeleteAuthUsers] = useState(true);
+
   const invokeManageLicense = useCallback(
     async (body: Record<string, unknown>) => {
       if (!supabase) {
@@ -109,8 +117,9 @@ export function SuperAdminView() {
           // ignore JSON parse failure
         }
         if (/failed to send a request to the edge function/i.test(detail)) {
+          const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
           detail =
-            'Tidak dapat terhubung ke layanan lisensi dari domain ini. Pastikan Anda membuka panel Super Admin dari domain produksi resmi yang terdaftar di ALLOWED_ORIGINS Supabase, dan fungsi manage-license sudah aktif.';
+            `Tidak dapat terhubung ke layanan lisensi dari domain ${currentOrigin}. Pastikan origin tersebut terdaftar persis di secret ALLOWED_ORIGINS Supabase (tanpa / di akhir) dan fungsi manage-license sudah berstatus Active/Deployed.`;
         }
         throw new Error(detail);
       }
@@ -282,6 +291,46 @@ export function SuperAdminView() {
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal menyimpan perubahan lisensi.'
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openDeleteModal = (store: ManagedStoreRow) => {
+    setDeletingStore(store);
+    setConfirmDeleteName('');
+    setDeleteAuthUsers(true);
+    setErrorMsg(null);
+  };
+
+  const handleConfirmDelete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletingStore) return;
+    if (confirmDeleteName.trim().toLowerCase() !== deletingStore.name.trim().toLowerCase()) {
+      setErrorMsg(`Ketik nama toko "${deletingStore.name}" secara persis untuk mengonfirmasi.`);
+      return;
+    }
+
+    setBusyId(`${deletingStore.id}-delete`);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      const res = await invokeManageLicense({
+        action: 'delete_store',
+        store_id: deletingStore.id,
+        confirm_name: confirmDeleteName.trim(),
+        delete_auth_users: deleteAuthUsers
+      });
+      setSuccessMsg(res.message || `Toko "${deletingStore.name}" berhasil dihapus.`);
+      setDeletingStore(null);
+      setConfirmDeleteName('');
+      await loadStores();
+      await refreshStores();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal menghapus toko & pengguna.'
       );
     } finally {
       setBusyId(null);
@@ -569,6 +618,27 @@ export function SuperAdminView() {
                           <Edit3 className="h-3 w-3" />
                           Edit
                         </button>
+
+                        {store.is_super_admin_store ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10.5px] font-semibold text-amber-300"
+                            title="Toko milik akun Super Admin dilindungi dan tidak dapat dihapus"
+                          >
+                            <ShieldCheck className="h-3 w-3" />
+                            Utama
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => openDeleteModal(store)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/40 hover:bg-rose-500/20 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 cursor-pointer"
+                            title="Hapus permanen toko & pengguna"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Hapus
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -686,6 +756,108 @@ export function SuperAdminView() {
                   className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-bold text-slate-950"
                 >
                   {busyId ? 'Menyimpan...' : 'Simpan Lisensi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Toko & Pengguna */}
+      {deletingStore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/40 bg-slate-900 p-5 shadow-2xl">
+            <div className="mb-3 flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
+                  <Trash2 className="h-4.5 w-4.5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Hapus Permanen Toko &amp; Pengguna
+                  </h3>
+                  <p className="text-[11px] text-rose-300">
+                    Tindakan ini tidak dapat dibatalkan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingStore(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs space-y-1">
+              <div className="font-bold text-white">{deletingStore.name}</div>
+              <div className="text-slate-400">
+                Owner: <span className="text-slate-200">{deletingStore.owner_name}</span>
+                {deletingStore.owner_email ? ` (${deletingStore.owner_email})` : ''}
+              </div>
+              <div className="text-[11px] text-slate-400 tabular-nums">
+                Data ikut terhapus:{' '}
+                <span className="text-rose-300 font-semibold">
+                  {typeof deletingStore.product_count === 'number' ? deletingStore.product_count : 0} produk
+                </span>
+                {' · '}
+                <span className="text-rose-300 font-semibold">
+                  {typeof deletingStore.transaction_count === 'number' ? deletingStore.transaction_count : 0} transaksi
+                </span>
+                {' · '}
+                <span className="text-rose-300 font-semibold">
+                  {deletingStore.total_members} anggota
+                </span>
+              </div>
+            </div>
+
+            <form onSubmit={handleConfirmDelete} className="space-y-3.5">
+              <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={deleteAuthUsers}
+                  onChange={(e) => setDeleteAuthUsers(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-600 bg-slate-950 text-rose-500 focus:ring-rose-500"
+                />
+                <span>
+                  Hapus juga akun login (email) owner &amp; kasir yang tidak terhubung ke toko lain, agar email bisa didaftarkan ulang bila diperlukan.
+                </span>
+              </label>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  Ketik nama toko <b className="text-white">{deletingStore.name}</b> untuk konfirmasi:
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder={deletingStore.name}
+                  value={confirmDeleteName}
+                  onChange={(e) => setConfirmDeleteName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeletingStore(null)}
+                  className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    busyId !== null ||
+                    confirmDeleteName.trim().toLowerCase() !== deletingStore.name.trim().toLowerCase()
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {busyId === `${deletingStore.id}-delete` ? 'Menghapus...' : 'Hapus Permanen'}
                 </button>
               </div>
             </form>

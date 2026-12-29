@@ -23,15 +23,15 @@ const UUID_REGEX =
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function buildCorsHeaders(req: Request): Record<string, string> {
-  const requestOrigin = req.headers.get('Origin') ?? '';
+  const requestOrigin = (req.headers.get('Origin') ?? '').trim().replace(/\/+$/, '');
   const allowedOriginsEnv = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
 
   let allowOrigin = 'null';
   if (allowedOriginsEnv.length > 0) {
-    if (requestOrigin && allowedOriginsEnv.includes(requestOrigin)) {
+    if (requestOrigin && allowedOriginsEnv.includes(requestOrigin.toLowerCase())) {
       allowOrigin = requestOrigin;
     }
   } else if (requestOrigin) {
@@ -41,7 +41,7 @@ function buildCorsHeaders(req: Request): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Headers':
-      'authorization, x-client-info, apikey, content-type',
+      'authorization, x-client-info, apikey, content-type, x-retry-count',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin'
   };

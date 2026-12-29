@@ -1,12 +1,12 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-type ActionType = 'list_stores' | 'update_license' | 'extend_license';
+type ActionType = 'list_stores' | 'update_license' | 'extend_license' | 'delete_store';
 type LicenseStatus = 'trial' | 'active' | 'expired' | 'suspended';
 type LicensePlan = 'basic' | 'pro';
 
 interface ManageLicensePayload {
   action: ActionType;
-  // update_license / extend_license
+  // update_license / extend_license / delete_store
   store_id?: string;
   license_status?: LicenseStatus;
   license_plan?: LicensePlan;
@@ -14,21 +14,24 @@ interface ManageLicensePayload {
   license_expires_at?: string;
   // extend_license
   days?: number;
+  // delete_store
+  confirm_name?: string;
+  delete_auth_users?: boolean;
 }
 
 const ALLOWED_STATUSES: LicenseStatus[] = ['trial', 'active', 'expired', 'suspended'];
 const ALLOWED_PLANS: LicensePlan[] = ['basic', 'pro'];
 
 function buildCorsHeaders(req: Request): Record<string, string> {
-  const requestOrigin = req.headers.get('Origin') ?? '';
+  const requestOrigin = (req.headers.get('Origin') ?? '').trim().replace(/\/+$/, '');
   const allowedOriginsEnv = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
 
   let allowOrigin = 'null';
   if (allowedOriginsEnv.length > 0) {
-    if (requestOrigin && allowedOriginsEnv.includes(requestOrigin)) {
+    if (requestOrigin && allowedOriginsEnv.includes(requestOrigin.toLowerCase())) {
       allowOrigin = requestOrigin;
     }
   } else if (requestOrigin) {
@@ -38,7 +41,7 @@ function buildCorsHeaders(req: Request): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Headers':
-      'authorization, x-client-info, apikey, content-type',
+      'authorization, x-client-info, apikey, content-type, x-retry-count',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     Vary: 'Origin'
   };
@@ -182,6 +185,19 @@ Deno.serve(async (req: Request): Promise<Response> => {
         );
       }
 
+      // Ambil daftar Super Admin agar toko milik Super Admin ditandai terlindungi
+      const superAdminIds = new Set<string>();
+      try {
+        const { data: saRows } = await supabaseAdmin
+          .from('super_admins')
+          .select('user_id');
+        for (const r of saRows ?? []) {
+          superAdminIds.add(String((r as Record<string, unknown>).user_id));
+        }
+      } catch (e) {
+        console.warn('Warning: unable to list super_admins:', e);
+      }
+
       // Ambil email & waktu login terakhir user (hanya untuk Super Admin)
       const authUserMap = new Map<
         string,
@@ -251,6 +267,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           ownerName: string;
           ownerEmail: string | null;
           lastLoginAt: string | null;
+          hasSuperAdmin: boolean;
         }
       >();
 
@@ -261,10 +278,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
           active: 0,
           ownerName: '-',
           ownerEmail: null,
-          lastLoginAt: null
+          lastLoginAt: null,
+          hasSuperAdmin: false
         };
         cur.total += 1;
         if (m.is_active) cur.active += 1;
+        if (superAdminIds.has(String(m.user_id))) {
+          cur.hasSuperAdmin = true;
+        }
 
         const authInfo = authUserMap.get(String(m.user_id));
         if (m.role === 'owner' && cur.ownerName === '-') {
@@ -288,7 +309,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           active: 0,
           ownerName: '-',
           ownerEmail: null,
-          lastLoginAt: null
+          lastLoginAt: null,
+          hasSuperAdmin: false
         };
         const trx = trxStatsMap.get(sid) ?? { count: 0, lastDate: null };
         return {
@@ -299,6 +321,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           owner_name: stats.ownerName,
           owner_email: stats.ownerEmail,
           last_login_at: stats.lastLoginAt,
+          is_super_admin_store: stats.hasSuperAdmin,
           product_count: productCountMap.get(sid) ?? 0,
           transaction_count: trx.count,
           last_transaction_at: trx.lastDate
@@ -488,6 +511,126 @@ Deno.serve(async (req: Request): Promise<Response> => {
           success: true,
           message: `Lisensi toko "${updated.name}" berhasil diperbarui.`,
           store: updated
+        },
+        corsHeaders
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Aksi 4: delete_store (hapus toko & opsional akun login yatim)
+    // ------------------------------------------------------------------
+    if (action === 'delete_store') {
+      const confirmName =
+        typeof body.confirm_name === 'string' ? body.confirm_name.trim() : '';
+      const expectedName = String(targetStore.name || '').trim();
+
+      if (!confirmName || confirmName.toLowerCase() !== expectedName.toLowerCase()) {
+        return jsonResponse(
+          400,
+          {
+            success: false,
+            error: `Konfirmasi nama toko tidak cocok. Ketik persis "${expectedName}" untuk menghapus.`
+          },
+          corsHeaders
+        );
+      }
+
+      // Ambil seluruh anggota toko ini
+      const { data: storeMembers, error: smErr } = await supabaseAdmin
+        .from('store_members')
+        .select('user_id')
+        .eq('store_id', storeId);
+
+      if (smErr) {
+        return jsonResponse(
+          500,
+          { success: false, error: `Gagal memeriksa anggota toko: ${smErr.message}` },
+          corsHeaders
+        );
+      }
+
+      const memberUserIds = Array.from(
+        new Set((storeMembers ?? []).map((m) => String(m.user_id)).filter(Boolean))
+      );
+
+      // Pencegahan darurat: blokir penghapusan toko milik Super Admin manapun
+      const { data: superAdmins, error: saCheckErr } = await supabaseAdmin
+        .from('super_admins')
+        .select('user_id');
+
+      if (saCheckErr) {
+        return jsonResponse(
+          500,
+          { success: false, error: 'Gagal memverifikasi proteksi akun Super Admin.' },
+          corsHeaders
+        );
+      }
+
+      const superAdminSet = new Set(
+        (superAdmins ?? []).map((r) => String((r as Record<string, unknown>).user_id))
+      );
+
+      if (memberUserIds.some((uid) => superAdminSet.has(uid))) {
+        return jsonResponse(
+          403,
+          {
+            success: false,
+            error:
+              'Aksi diblokir demi keamanan: toko yang terhubung dengan akun Super Admin tidak dapat dihapus dari panel ini.'
+          },
+          corsHeaders
+        );
+      }
+
+      // Hapus toko (ON DELETE CASCADE membersihkan data operasional toko)
+      const { error: delStoreErr } = await supabaseAdmin
+        .from('stores')
+        .delete()
+        .eq('id', storeId);
+
+      if (delStoreErr) {
+        return jsonResponse(
+          500,
+          { success: false, error: `Gagal menghapus toko: ${delStoreErr.message}` },
+          corsHeaders
+        );
+      }
+
+      // Opsional: hapus akun auth.users yang sudah tidak terhubung ke toko lain
+      let deletedAuthCount = 0;
+      const shouldDeleteAuth = body.delete_auth_users !== false;
+
+      if (shouldDeleteAuth && memberUserIds.length > 0) {
+        for (const uid of memberUserIds) {
+          if (superAdminSet.has(uid) || uid === userData.user.id) continue;
+          const { count: remainingCount } = await supabaseAdmin
+            .from('store_members')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', uid);
+
+          if ((remainingCount ?? 0) === 0) {
+            const { error: delAuthErr } = await supabaseAdmin.auth.admin.deleteUser(uid);
+            if (!delAuthErr) {
+              deletedAuthCount += 1;
+            } else {
+              console.warn(`Warning: failed deleting auth user ${uid}:`, delAuthErr.message);
+            }
+          }
+        }
+      }
+
+      const authSuffix =
+        deletedAuthCount > 0
+          ? ` beserta ${deletedAuthCount} akun login terkait.`
+          : '.';
+
+      return jsonResponse(
+        200,
+        {
+          success: true,
+          message: `Toko "${expectedName}" berhasil dihapus permanen${authSuffix}`,
+          deleted_store_id: storeId,
+          deleted_auth_count: deletedAuthCount
         },
         corsHeaders
       );

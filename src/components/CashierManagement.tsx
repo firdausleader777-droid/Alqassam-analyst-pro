@@ -89,8 +89,9 @@ export function CashierManagement() {
         // ignore JSON parse error
       }
       if (/failed to send a request to the edge function/i.test(detail)) {
+        const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
         detail =
-          'Tidak dapat terhubung ke layanan kelola kasir dari domain ini. Pastikan aplikasi dibuka dari domain produksi resmi yang terdaftar di ALLOWED_ORIGINS Supabase dan fungsi manage-cashier sudah aktif.';
+          `Tidak dapat terhubung ke layanan kelola kasir dari domain ${currentOrigin}. Pastikan origin tersebut terdaftar persis di secret ALLOWED_ORIGINS Supabase (tanpa / di akhir) dan fungsi manage-cashier sudah berstatus Active/Deployed.`;
       }
       throw new Error(detail);
     }
