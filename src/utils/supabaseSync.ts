@@ -2129,3 +2129,60 @@ export function parseQuickConnectString(input?: string): { url: string; anonKey:
 }
 
 export const parseQuickConnectHash = parseQuickConnectString;
+
+const STORE_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Menghapus seluruh data operasional milik SATU toko (`store_id`) di Supabase Cloud
+ * dalam urutan aman terhadap foreign-key. Tidak pernah menyentuh tabel `stores`,
+ * `store_members`, `super_admins`, `auth.users`, `store_settings`, maupun data toko lain.
+ * Dilindungi ganda oleh filter `.eq('store_id', storeId)` serta RLS PostgreSQL.
+ */
+export async function resetStoreCloudData(
+  client: SupabaseClient,
+  storeId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanStoreId = String(storeId || '').trim();
+  if (!STORE_UUID_REGEX.test(cleanStoreId)) {
+    return { ok: false, error: 'ID toko tidak valid untuk reset data cloud.' };
+  }
+
+  // Urutan child -> parent agar tidak melanggar foreign key
+  const tablesInOrder = [
+    'transaction_items',
+    'transactions',
+    'purchase_items',
+    'purchases',
+    'stock_outs',
+    'expenses',
+    'shifts',
+    'opening_balances',
+    'products',
+    'categories',
+    'suppliers'
+  ];
+
+  for (const table of tablesInOrder) {
+    const { error } = await client
+      .from(table)
+      .delete()
+      .eq('store_id', cleanStoreId);
+
+    if (error) {
+      // Abaikan jika tabel opsional (mis. shifts / categories) belum ada di skema DB
+      if (error.code === '42P01' || error.code === 'PGRST205') {
+        continue;
+      }
+      return {
+        ok: false,
+        error: `Gagal membersihkan tabel ${table}: ${error.message}`
+      };
+    }
+  }
+
+  // Bersihkan antrean sync offline agar data lama tidak ter-upload kembali
+  DB.remove(PENDING_SYNC_QUEUE_KEY);
+  return { ok: true };
+}
+

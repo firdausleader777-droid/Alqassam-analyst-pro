@@ -59,6 +59,8 @@ interface ImportExportViewProps {
   onImportProducts: (newProducts: Product[]) => Promise<void> | void;
   onRestoreBackup?: (backup: BackupPayload, mode: 'replace' | 'merge') => void;
   onResetDatabase: () => void;
+  onResetCloudDatabase?: () => Promise<{ ok: boolean; error?: string }>;
+  canResetCloud?: boolean;
   isCloudConnected?: boolean;
   activeStoreId?: string;
   autoBackupSettings?: AutoBackupSettings;
@@ -81,6 +83,8 @@ export function ImportExportView({
   onImportProducts,
   onRestoreBackup,
   onResetDatabase,
+  onResetCloudDatabase,
+  canResetCloud = false,
   isCloudConnected = false,
   activeStoreId,
   autoBackupSettings,
@@ -100,6 +104,15 @@ export function ImportExportView({
   const [backupRestoreMode, setBackupRestoreMode] = useState<'replace' | 'merge'>('replace');
   const [backupStatus, setBackupStatus] = useState<{
     type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [showCloudResetConfirm, setShowCloudResetConfirm] = useState(false);
+  const [cloudResetText, setCloudResetText] = useState('');
+  const [isResettingCloud, setIsResettingCloud] = useState(false);
+  const [cloudResetFeedback, setCloudResetFeedback] = useState<{
+    type: 'success' | 'error';
     message: string;
   } | null>(null);
 
@@ -933,25 +946,162 @@ export function ImportExportView({
         )}
       </div>
 
-      {/* 5. DANGER ZONE / RESET (hanya tampil di luar mode komersial SaaS) */}
-      {!SAAS_CONFIG.isSaasMode && (
-        <div className="rounded-2xl border border-rose-500/20 bg-rose-950/10 p-6 shadow-sm space-y-3">
-          <h3 className="text-sm font-bold text-rose-400 flex items-center gap-2">
-            <AlertOctagon className="h-4 w-4" />
-            Zona Bahaya: Reset Database Lokal
-          </h3>
-          <p className="text-xs text-slate-400">
-            Menghapus seluruh transaksi, produk, dan supplier yang tersimpan di perangkat ini. 
-            Pastikan Anda sudah mengekspor data cadangan sebelum melakukan tindakan ini.
-          </p>
+      {/* 5. DANGER ZONE / RESET DATABASE LOKAL */}
+      <div className="rounded-2xl border border-rose-500/25 bg-rose-950/10 p-6 shadow-sm space-y-3">
+        <h3 className="text-sm font-bold text-rose-400 flex items-center gap-2">
+          <AlertOctagon className="h-4 w-4" />
+          Zona Bahaya: Reset Database Lokal
+        </h3>
+        <p className="text-xs text-slate-400 leading-relaxed">
+          {SAAS_CONFIG.isSaasMode
+            ? 'Membersihkan seluruh cache produk, transaksi, pembelian, biaya, dan supplier yang tersimpan di perangkat ini. Data cloud Supabase, akun login, toko lain, serta pengaturan printer lokal tetap aman. Pastikan Anda sudah menyimpan backup jika diperlukan.'
+            : 'Menghapus seluruh transaksi, produk, dan supplier yang tersimpan di perangkat ini. Pastikan Anda sudah mengekspor data cadangan sebelum melakukan tindakan ini.'}
+        </p>
+
+        {!showResetConfirm ? (
           <button
-            onClick={onResetDatabase}
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-4 py-2 text-xs font-semibold transition-colors"
+            type="button"
+            onClick={() => {
+              setShowResetConfirm(true);
+              setResetConfirmText('');
+            }}
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
           >
-            Reset Seluruh Database Toko
+            Reset Seluruh Database Lokal
           </button>
-        </div>
-      )}
+        ) : (
+          <div className="rounded-xl border border-rose-500/40 bg-slate-950/80 p-4 space-y-3 max-w-md">
+            <label className="block text-xs text-slate-300">
+              Ketik <b className="text-rose-300">RESET</b> dengan huruf besar untuk mengonfirmasi:
+            </label>
+            <input
+              type="text"
+              value={resetConfirmText}
+              onChange={(e) => setResetConfirmText(e.target.value)}
+              placeholder="RESET"
+              autoFocus
+              className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={resetConfirmText.trim() !== 'RESET'}
+                onClick={() => {
+                  setShowResetConfirm(false);
+                  setResetConfirmText('');
+                  onResetDatabase();
+                }}
+                className="rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white px-4 py-2 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Ya, Reset Sekarang
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowResetConfirm(false);
+                  setResetConfirmText('');
+                }}
+                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        )}
+
+        {canResetCloud && onResetCloudDatabase && (
+          <div className="mt-4 pt-4 border-t border-rose-500/20 space-y-3">
+            <div>
+              <h4 className="text-xs font-bold text-rose-300">
+                Reset Data Toko di Cloud (Mulai dari Nol — Khusus Owner)
+              </h4>
+              <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+                Menghapus seluruh produk, transaksi, pembelian, stok keluar, biaya, dan supplier milik <b className="text-slate-200">toko Anda saja</b> di database cloud sehingga siap diisi ulang atau diimpor data baru. Data toko/pemilik lain, akun login, lisensi, serta pengaturan printer lokal <b className="text-emerald-300">tidak terganggu</b>. Sistem juga menyimpan cadangan otomatis lokal sebelum penghapusan.
+              </p>
+            </div>
+
+            {cloudResetFeedback && (
+              <div
+                className={`rounded-xl border px-3 py-2 text-xs ${
+                  cloudResetFeedback.type === 'success'
+                    ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                    : 'border-rose-500/40 bg-rose-950/40 text-rose-300'
+                }`}
+              >
+                {cloudResetFeedback.message}
+              </div>
+            )}
+
+            {!showCloudResetConfirm ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCloudResetConfirm(true);
+                  setCloudResetText('');
+                  setCloudResetFeedback(null);
+                }}
+                className="rounded-xl border border-rose-500/50 bg-rose-950/50 hover:bg-rose-600/25 text-rose-200 px-4 py-2 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Reset Data Toko di Cloud
+              </button>
+            ) : (
+              <div className="rounded-xl border border-rose-500/50 bg-slate-950/90 p-4 space-y-3 max-w-md">
+                <label className="block text-xs text-slate-300">
+                  Ketik <b className="text-rose-300">RESET CLOUD</b> dengan huruf besar untuk mengonfirmasi:
+                </label>
+                <input
+                  type="text"
+                  value={cloudResetText}
+                  onChange={(e) => setCloudResetText(e.target.value)}
+                  placeholder="RESET CLOUD"
+                  disabled={isResettingCloud}
+                  autoFocus
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={cloudResetText.trim() !== 'RESET CLOUD' || isResettingCloud}
+                    onClick={async () => {
+                      setIsResettingCloud(true);
+                      setCloudResetFeedback(null);
+                      const res = await onResetCloudDatabase();
+                      setIsResettingCloud(false);
+                      if (res.ok) {
+                        setShowCloudResetConfirm(false);
+                        setCloudResetText('');
+                        setCloudResetFeedback({
+                          type: 'success',
+                          message: 'Data toko di cloud berhasil dikosongkan. Anda dapat mulai mengisi atau mengimpor data baru.'
+                        });
+                      } else {
+                        setCloudResetFeedback({
+                          type: 'error',
+                          message: res.error || 'Gagal mereset data toko di cloud.'
+                        });
+                      }
+                    }}
+                    className="rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white px-4 py-2 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    {isResettingCloud ? 'Mereset Cloud...' : 'Ya, Kosongkan Cloud Toko'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isResettingCloud}
+                    onClick={() => {
+                      setShowCloudResetConfirm(false);
+                      setCloudResetText('');
+                    }}
+                    className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

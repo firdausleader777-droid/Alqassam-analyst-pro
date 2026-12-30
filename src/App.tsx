@@ -72,7 +72,8 @@ import {
   getPendingEntityIds,
   parseQuickConnectString,
   updateTransactionInSupabase,
-  deleteTransactionFromSupabase
+  deleteTransactionFromSupabase,
+  resetStoreCloudData
 } from './utils/supabaseSync';
 import { dispatchPrintTransaction } from './utils/printerManager';
 
@@ -1737,35 +1738,73 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
     }
   };
 
-  // Reset Database
+  // Reset Database Lokal (konfirmasi dilakukan inline di ImportExportView)
   const handleResetDatabase = () => {
-    if (
-      confirm(
-        'Yakin ingin MENGHAPUS SEMUA DATA?\nProduk, transaksi, barang keluar, biaya pengeluaran, supplier, dan pengaturan akan dihapus. Akun default admin tetap ada.'
-      )
-    ) {
-      const confirmText = prompt('Ketik "RESET" dengan huruf besar untuk mengonfirmasi:');
-      if (confirmText === 'RESET') {
-        const resetAdmin = DEFAULT_USERS.filter((u) => u.username === 'admin');
-        const currentYear = new Date().getFullYear().toString();
-        updateProducts(SAAS_CONFIG.isSaasMode ? [] : DEFAULT_PRODUCTS);
-        updateTransactions([]);
-        updatePurchases([]);
-        updateStockOuts([]);
-        updateExpenses([]);
-        updateSuppliers(SAAS_CONFIG.isSaasMode ? [] : DEFAULT_SUPPLIERS);
-        updateUsers(resetAdmin);
-        if (SAAS_CONFIG.isSaasMode) {
-          const updatedBalances = { ...openingBalances, [currentYear]: 0 };
-          setOpeningBalances(updatedBalances);
-          DB.set('openingBalances', updatedBalances);
-        } else {
-          updateOpeningBalances(currentYear, 0);
-        }
-        alert('Data lokal perangkat berhasil di-reset.');
-        setCurrentPage('dashboard');
-      }
+    if (SAAS_CONFIG.isSaasMode) {
+      // Di mode SaaS, hanya bersihkan cache lokal perangkat ini tanpa menghapus cloud Supabase / printerConfig
+      clearLocalTenantData();
+      setRealtimeNotification('Cache database lokal perangkat berhasil di-reset. Data cloud & printer tetap aman.');
+      setTimeout(() => setRealtimeNotification(null), 4000);
+      setCurrentPage('dashboard');
+      return;
     }
+
+    const resetAdmin = DEFAULT_USERS.filter((u) => u.username === 'admin');
+    const currentYear = new Date().getFullYear().toString();
+    updateProducts(DEFAULT_PRODUCTS);
+    updateTransactions([]);
+    updatePurchases([]);
+    updateStockOuts([]);
+    updateExpenses([]);
+    updateSuppliers(DEFAULT_SUPPLIERS);
+    updateUsers(resetAdmin);
+    updateOpeningBalances(currentYear, 0);
+    setRealtimeNotification('Database lokal perangkat berhasil di-reset.');
+    setTimeout(() => setRealtimeNotification(null), 4000);
+    setCurrentPage('dashboard');
+  };
+
+  // Reset Data Toko di Cloud (KHUSUS OWNER, terisolasi 1 store_id saja, auto-backup pre-restore dulu)
+  const handleResetCloudDatabase = async (): Promise<{ ok: boolean; error?: string }> => {
+    if (!authUser || !effectiveStoreId || userRole !== 'owner') {
+      return {
+        ok: false,
+        error: 'Hanya pemilik toko (Owner) yang dapat mereset data cloud toko ini.'
+      };
+    }
+
+    const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
+    if (!client) {
+      return { ok: false, error: 'Koneksi Supabase belum siap.' };
+    }
+
+    // Simpan snapshot cadangan otomatis ke IndexedDB sebelum menghapus data cloud
+    try {
+      const latestSettings = getAutoBackupSettings(effectiveStoreId);
+      await createAutoBackupSnapshot(
+        effectiveStoreId,
+        latestBackupPayloadRef.current(),
+        'pre-restore',
+        latestSettings.maxSnapshots
+      );
+      setAutoBackupRefreshToken((n) => n + 1);
+    } catch {
+      // tetap lanjut jika browser menolak penyimpanan cadangan lokal
+    }
+
+    const res = await resetStoreCloudData(client, effectiveStoreId);
+    if (!res.ok) {
+      return res;
+    }
+
+    // Bersihkan cache lokal perangkat ini tanpa menghapus setting printer atau identitas perangkat
+    clearLocalTenantData();
+    setRealtimeNotification(
+      'Data toko di cloud berhasil di-reset bersih. Akun, lisensi, dan printer tetap aman.'
+    );
+    setTimeout(() => setRealtimeNotification(null), 5000);
+    setCurrentPage('dashboard');
+    return { ok: true };
   };
 
   // Scanner Handler
@@ -3313,6 +3352,8 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
                 }
               }}
               onResetDatabase={handleResetDatabase}
+              onResetCloudDatabase={handleResetCloudDatabase}
+              canResetCloud={Boolean(SAAS_CONFIG.isSaasMode && authUser && userRole === 'owner' && effectiveStoreId)}
             />
           )}
 
