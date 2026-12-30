@@ -8,9 +8,24 @@ import {
   CheckCircle2,
   AlertCircle,
   RefreshCw,
-  X
+  X,
+  Shield,
+  CheckSquare,
+  Square,
+  Layers
 } from 'lucide-react';
 import { useStore, type StoreRole } from '../contexts/StoreContext';
+import type { User, MenuPermissionItem } from '../types';
+import {
+  ALL_MENU_PERMISSIONS,
+  CASHIER_DEFAULT_MENU_IDS
+} from '../data/defaultData';
+import {
+  CASHIER_FORBIDDEN_MENUS,
+  SAAS_AUTH_PASSWORD_MARKER,
+  findStaffPermissionUser,
+  resolveCashierPermissions
+} from '../utils/staffPermissions';
 
 interface MemberRow {
   id: string;
@@ -22,7 +37,20 @@ interface MemberRow {
   created_at: string;
 }
 
-export function CashierManagement() {
+interface CashierManagementProps {
+  users?: User[];
+  onSaveUser?: (user: User) => void | Promise<boolean>;
+}
+
+const ASSIGNABLE_CASHIER_MENUS = ALL_MENU_PERMISSIONS.filter(
+  (m) => !CASHIER_FORBIDDEN_MENUS.includes(m.id)
+);
+const ASSIGNABLE_CASHIER_MENU_IDS = ASSIGNABLE_CASHIER_MENUS.map((m) => m.id);
+
+export function CashierManagement({
+  users = [],
+  onSaveUser
+}: CashierManagementProps) {
   const { supabase, user, currentStore, activeStoreId, userRole, isStoreLicensed } =
     useStore();
 
@@ -41,6 +69,12 @@ export function CashierManagement() {
   // State modal reset password
   const [resetTarget, setResetTarget] = useState<MemberRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
+
+  // State modal atur hak akses menu kasir
+  const [permTarget, setPermTarget] = useState<MemberRow | null>(null);
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(
+    CASHIER_DEFAULT_MENU_IDS
+  );
 
   const isAuthorized = userRole === 'owner' || userRole === 'admin';
 
@@ -213,6 +247,69 @@ export function CashierManagement() {
     }
   };
 
+  const openPermModal = (member: MemberRow) => {
+    const resolved = resolveCashierPermissions(users, {
+      userId: member.user_id,
+      fullName: member.full_name
+    });
+    setPermTarget(member);
+    setSelectedPermissions(resolved);
+    setErrorMsg(null);
+  };
+
+  const togglePerm = (menuId: string) => {
+    setSelectedPermissions((prev) =>
+      prev.includes(menuId) ? prev.filter((id) => id !== menuId) : [...prev, menuId]
+    );
+  };
+
+  const handleSavePermissions = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!permTarget || !onSaveUser) return;
+
+    const cleanPerms = selectedPermissions.filter((id) =>
+      ASSIGNABLE_CASHIER_MENU_IDS.includes(id)
+    );
+    if (cleanPerms.length === 0) {
+      setErrorMsg('Pilih minimal 1 menu yang diizinkan untuk kasir ini.');
+      return;
+    }
+
+    setBusyAction(`perm-${permTarget.id}`);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      const existingByUid = findStaffPermissionUser(users, {
+        userId: permTarget.user_id
+      });
+      const payload: User = {
+        username: existingByUid?.username || permTarget.user_id.toLowerCase(),
+        password: existingByUid?.password || SAAS_AUTH_PASSWORD_MARKER,
+        name: permTarget.full_name || existingByUid?.name || 'Kasir',
+        role: 'kasir',
+        permissions: cleanPerms
+      };
+      const ok = await onSaveUser(payload);
+      setPermTarget(null);
+      if (ok === false) {
+        setErrorMsg(
+          `Hak akses "${permTarget.full_name}" tersimpan lokal, namun belum berhasil dikirim ke Cloud. Periksa koneksi lalu coba simpan ulang.`
+        );
+      } else {
+        setSuccessMsg(
+          `Hak akses menu untuk "${permTarget.full_name}" berhasil disimpan (${cleanPerms.length} menu aktif). Kasir akan langsung melihat menu terbaru.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal menyimpan hak akses menu.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Kuota Kasir */}
@@ -338,6 +435,7 @@ export function CashierManagement() {
               <tr>
                 <th className="px-4 py-3 font-semibold">Nama</th>
                 <th className="px-4 py-3 font-semibold">Role</th>
+                <th className="px-4 py-3 font-semibold">Hak Akses Menu</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold text-right">Aksi</th>
               </tr>
@@ -347,6 +445,13 @@ export function CashierManagement() {
                 const isSelf = m.user_id === user?.id;
                 const lockedOwnerForAdmin =
                   m.role === 'owner' && userRole !== 'owner';
+                const memberPerms =
+                  m.role === 'cashier'
+                    ? resolveCashierPermissions(users, {
+                        userId: m.user_id,
+                        fullName: m.full_name
+                      })
+                    : ASSIGNABLE_CASHIER_MENU_IDS;
 
                 return (
                   <tr key={m.id} className="hover:bg-slate-800/40">
@@ -362,6 +467,18 @@ export function CashierManagement() {
                       {m.role}
                     </td>
                     <td className="px-4 py-3">
+                      {m.role === 'cashier' ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                          <Shield className="h-3 w-3" />
+                          {memberPerms.length} menu
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
+                          Akses Penuh
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${
                           m.is_active
@@ -373,7 +490,20 @@ export function CashierManagement() {
                       </span>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {m.role === 'cashier' && onSaveUser && (
+                          <button
+                            type="button"
+                            disabled={!isStoreLicensed || busyAction !== null}
+                            onClick={() => openPermModal(m)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 cursor-pointer"
+                            title="Atur menu apa saja yang boleh dibuka kasir ini"
+                          >
+                            <Shield className="h-3 w-3" />
+                            Akses Menu
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           disabled={
@@ -382,7 +512,7 @@ export function CashierManagement() {
                             busyAction === `toggle-${m.id}`
                           }
                           onClick={() => void handleToggleStatus(m)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer"
                         >
                           <Power className="h-3 w-3" />
                           {m.is_active ? 'Nonaktifkan' : 'Aktifkan'}
@@ -395,7 +525,7 @@ export function CashierManagement() {
                             setResetTarget(m);
                             setNewPassword('');
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300"
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 cursor-pointer"
                         >
                           <KeyRound className="h-3 w-3" />
                           Reset Password
@@ -408,7 +538,7 @@ export function CashierManagement() {
               {members.length === 0 && !loadingList && (
                 <tr>
                   <td
-                    colSpan={4}
+                    colSpan={5}
                     className="px-4 py-8 text-center text-slate-500"
                   >
                     Belum ada data anggota toko.
@@ -464,6 +594,161 @@ export function CashierManagement() {
                   {busyAction === `reset-${resetTarget.id}`
                     ? 'Menyimpan...'
                     : 'Simpan Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Atur Hak Akses Menu Kasir */}
+      {permTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800 shrink-0">
+              <div>
+                <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-sky-400" />
+                  Atur Hak Akses Menu — {permTarget.full_name}
+                </h4>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Pilih menu yang boleh dibuka kasir ini ({selectedPermissions.length} dari {ASSIGNABLE_CASHIER_MENU_IDS.length} menu aktif).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPermTarget(null)}
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSavePermissions}
+              className="flex-1 overflow-y-auto pr-1 mt-3 space-y-3"
+            >
+              {/* Preset Cepat */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPermissions([...ASSIGNABLE_CASHIER_MENU_IDS])}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-emerald-400 cursor-pointer"
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPermissions([...CASHIER_DEFAULT_MENU_IDS])}
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-sky-300 cursor-pointer"
+                >
+                  Kasir Standar
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPermissions([
+                      'dashboard',
+                      'pos',
+                      'products',
+                      'purchases',
+                      'stock_out',
+                      'suppliers'
+                    ])
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-amber-300 cursor-pointer"
+                >
+                  Kasir + Stok
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedPermissions([
+                      'dashboard',
+                      'pos',
+                      'expenses',
+                      'reports',
+                      'modal'
+                    ])
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-purple-300 cursor-pointer"
+                >
+                  Kasir + Laporan
+                </button>
+              </div>
+
+              {(
+                [
+                  { key: 'operasional', title: '1. Operasional Toko' },
+                  { key: 'manajemen', title: '2. Manajemen & Stok' },
+                  { key: 'pengaturan', title: '3. Pengaturan Toko' }
+                ] as { key: MenuPermissionItem['category']; title: string }[]
+              ).map((cat) => {
+                const items = ASSIGNABLE_CASHIER_MENUS.filter(
+                  (m) => m.category === cat.key
+                );
+                if (items.length === 0) return null;
+                return (
+                  <div key={cat.key} className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-amber-400/90 uppercase tracking-wider">
+                      {cat.title}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {items.map((menu) => {
+                        const checked = selectedPermissions.includes(menu.id);
+                        return (
+                          <button
+                            key={menu.id}
+                            type="button"
+                            onClick={() => togglePerm(menu.id)}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                              checked
+                                ? 'bg-sky-500/10 border-sky-500/40 text-white'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                            }`}
+                          >
+                            <span className="mt-0.5 shrink-0">
+                              {checked ? (
+                                <CheckSquare className="h-4 w-4 text-sky-400" />
+                              ) : (
+                                <Square className="h-4 w-4 text-slate-600" />
+                              )}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-xs font-semibold leading-tight">
+                                {menu.label}
+                              </span>
+                              <span className="block text-[10px] text-slate-400 mt-0.5 truncate">
+                                {menu.description}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <p className="text-[10.5px] text-slate-500 pt-1">
+                Demi keamanan, menu <b>Pengguna &amp; Akses</b>, <b>Kasir &amp; Staf (SaaS)</b>, dan <b>Super Admin</b> tetap khusus untuk Owner/Admin.
+              </p>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPermTarget(null)}
+                  className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction === `perm-${permTarget.id}` || selectedPermissions.length === 0}
+                  className="rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 px-4 py-2 text-xs font-bold text-slate-950 cursor-pointer"
+                >
+                  {busyAction === `perm-${permTarget.id}`
+                    ? 'Menyimpan...'
+                    : 'Simpan Hak Akses'}
                 </button>
               </div>
             </form>

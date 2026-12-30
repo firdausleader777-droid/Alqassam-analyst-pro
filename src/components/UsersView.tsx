@@ -148,6 +148,10 @@ export function UsersView({
         </button>
       </div>
 
+      <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 px-3.5 py-2.5 text-[11.5px] text-sky-200">
+        <b>Info Login Staf SaaS:</b> Untuk mengatur hak akses akun kasir yang login dengan email &amp; password, Anda dapat langsung klik tombol <b>Akses Menu</b> di menu <b>Kasir &amp; Staf (SaaS)</b>. Perubahan yang disimpan dengan nama/email yang cocok di sini juga otomatis diterapkan saat kasir login.
+      </div>
+
       {/* Users Table */}
       <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-sm">
         <div className="overflow-x-auto">

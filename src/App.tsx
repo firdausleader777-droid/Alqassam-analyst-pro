@@ -76,6 +76,7 @@ import {
   resetStoreCloudData
 } from './utils/supabaseSync';
 import { dispatchPrintTransaction } from './utils/printerManager';
+import { resolveCashierPermissions } from './utils/staffPermissions';
 
 // Views & Components
 import { DashboardView } from './components/DashboardView';
@@ -464,7 +465,11 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
       const basePerms =
         mappedRole === 'admin'
           ? [...ALL_MENU_IDS, 'cashiers']
-          : CASHIER_DEFAULT_MENU_IDS;
+          : resolveCashierPermissions(users, {
+              userId: currentMember.user_id,
+              email: authUser.email,
+              fullName: currentMember.full_name
+            });
       return {
         username: authUser.email || currentMember.user_id,
         password: '',
@@ -483,7 +488,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
       };
     }
     return SAAS_CONFIG.isSaasMode ? null : currentUser;
-  }, [authUser, currentStore, currentMember, userRole, isSuperAdmin, currentUser]);
+  }, [authUser, currentStore, currentMember, userRole, isSuperAdmin, currentUser, users]);
 
   // Real-time Today Transaction Counter (Local Timezone)
   const todayDateStr = getLocalDateKey();
@@ -518,6 +523,10 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
     setOpeningBalances({});
     DB.set('openingBalances', {});
     DB.remove('purchaseOrderSheet');
+    if (SAAS_CONFIG.isSaasMode) {
+      setUsers([]);
+      DB.set('users', []);
+    }
   }, []);
 
   // Reset tenant caches cleanly when switching branches/stores
@@ -533,6 +542,20 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
 
     prevStoreIdRef.current = activeStoreId;
   }, [activeStoreId, clearLocalTenantData]);
+
+  // Segera muat hak akses staf (app_users) saat login SaaS atau ganti cabang
+  useEffect(() => {
+    if (!authUser || !activeStoreId || !storeSupabase) return;
+    let cancelled = false;
+    fetchRemoteUsers(storeSupabase, activeStoreId).then((remoteUsers) => {
+      if (cancelled || !remoteUsers) return;
+      setUsers(remoteUsers);
+      DB.set('users', remoteUsers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, activeStoreId, storeSupabase]);
 
   // Keep store name synced with active SaaS store
   useEffect(() => {
@@ -2068,7 +2091,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   };
 
   // Save or Update User with custom menu permissions
-  const handleSaveUser = (u: User) => {
+  const handleSaveUser = async (u: User): Promise<boolean> => {
     const existingIdx = users.findIndex((x) => x.username.toLowerCase() === u.username.toLowerCase());
     let updatedUsers: User[];
     if (existingIdx >= 0) {
@@ -2084,18 +2107,25 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
       DB.set('session', u);
     }
 
-    if (supabaseConfig.connected) {
-      const client = getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey);
-      if (client) {
-        pushUserToSupabase(client, u, effectiveStoreId).then((ok) => {
-          if (!ok) enqueuePendingSync('upsert_user', u);
-        });
-      } else {
+    const client =
+      storeSupabase ||
+      (supabaseConfig.connected
+        ? getSupabaseClient(supabaseConfig.url, supabaseConfig.anonKey)
+        : null);
+
+    if (client) {
+      const ok = await pushUserToSupabase(client, u, effectiveStoreId);
+      if (!ok) {
         enqueuePendingSync('upsert_user', u);
+        setRealtimeNotification(`⚠️ Hak akses ${u.name} tersimpan lokal, menunggu sinkronisasi Cloud.`);
+        setTimeout(() => setRealtimeNotification(null), 4000);
+        return false;
       }
-      setRealtimeNotification(`✅ Akun pengguna ${u.name} disinkronkan ke Cloud`);
+      setRealtimeNotification(`✅ Hak akses ${u.name} berhasil disimpan ke Cloud`);
       setTimeout(() => setRealtimeNotification(null), 3000);
+      return true;
     }
+    return true;
   };
 
   const handleDeleteUser = (delUsername: string) => {
@@ -3393,7 +3423,10 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           )}
 
           {currentPage === 'cashiers' && authUser && (
-            <CashierManagement />
+            <CashierManagement
+              users={users}
+              onSaveUser={handleSaveUser}
+            />
           )}
 
           {currentPage === 'super_admin' && authUser && isSuperAdmin && (
