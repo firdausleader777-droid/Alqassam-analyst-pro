@@ -268,26 +268,37 @@ Deno.serve(async (req: Request): Promise<Response> => {
           ownerEmail: string | null;
           lastLoginAt: string | null;
           hasSuperAdmin: boolean;
+          superAdminMemberIds: Set<string>;
         }
       >();
+      // Lacak jumlah toko aktif yang dimiliki setiap Super Admin agar toko terakhir selalu terlindungi
+      const superAdminActiveStoreIds = new Map<string, Set<string>>();
 
       for (const m of members ?? []) {
         const sid = String(m.store_id);
+        const uid = String(m.user_id);
         const cur = memberStats.get(sid) ?? {
           total: 0,
           active: 0,
           ownerName: '-',
           ownerEmail: null,
           lastLoginAt: null,
-          hasSuperAdmin: false
+          hasSuperAdmin: false,
+          superAdminMemberIds: new Set<string>()
         };
         cur.total += 1;
         if (m.is_active) cur.active += 1;
-        if (superAdminIds.has(String(m.user_id))) {
+        if (superAdminIds.has(uid)) {
           cur.hasSuperAdmin = true;
+          cur.superAdminMemberIds.add(uid);
+          if (m.is_active) {
+            const set = superAdminActiveStoreIds.get(uid) ?? new Set<string>();
+            set.add(sid);
+            superAdminActiveStoreIds.set(uid, set);
+          }
         }
 
-        const authInfo = authUserMap.get(String(m.user_id));
+        const authInfo = authUserMap.get(uid);
         if (m.role === 'owner' && cur.ownerName === '-') {
           cur.ownerName = String(m.full_name || 'Owner');
           cur.ownerEmail = authInfo?.email || null;
@@ -310,8 +321,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
           ownerName: '-',
           ownerEmail: null,
           lastLoginAt: null,
-          hasSuperAdmin: false
+          hasSuperAdmin: false,
+          superAdminMemberIds: new Set<string>()
         };
+        const isLastSuperAdminStore = Array.from(stats.superAdminMemberIds).some(
+          (uid) => (superAdminActiveStoreIds.get(uid)?.size ?? 0) <= 1
+        );
         const trx = trxStatsMap.get(sid) ?? { count: 0, lastDate: null };
         return {
           ...s,
@@ -322,6 +337,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           owner_email: stats.ownerEmail,
           last_login_at: stats.lastLoginAt,
           is_super_admin_store: stats.hasSuperAdmin,
+          can_delete_store: !isLastSuperAdminStore,
           product_count: productCountMap.get(sid) ?? 0,
           transaction_count: trx.count,
           last_transaction_at: trx.lastDate
@@ -570,16 +586,41 @@ Deno.serve(async (req: Request): Promise<Response> => {
         (superAdmins ?? []).map((r) => String((r as Record<string, unknown>).user_id))
       );
 
-      if (memberUserIds.some((uid) => superAdminSet.has(uid))) {
-        return jsonResponse(
-          403,
-          {
-            success: false,
-            error:
-              'Aksi diblokir demi keamanan: toko yang terhubung dengan akun Super Admin tidak dapat dihapus dari panel ini.'
-          },
-          corsHeaders
+      const superAdminMembersInStore = memberUserIds.filter((uid) =>
+        superAdminSet.has(uid)
+      );
+
+      for (const saUid of superAdminMembersInStore) {
+        const { data: otherStores, error: otherErr } = await supabaseAdmin
+          .from('store_members')
+          .select('store_id')
+          .eq('user_id', saUid)
+          .eq('is_active', true)
+          .neq('store_id', storeId);
+
+        if (otherErr) {
+          return jsonResponse(
+            500,
+            { success: false, error: 'Gagal memeriksa cabang lain milik Super Admin.' },
+            corsHeaders
+          );
+        }
+
+        const otherStoreIds = new Set(
+          (otherStores ?? []).map((row) => String((row as Record<string, unknown>).store_id))
         );
+
+        if (otherStoreIds.size === 0) {
+          return jsonResponse(
+            403,
+            {
+              success: false,
+              error:
+                'Aksi diblokir demi keamanan: toko utama/terakhir milik Super Admin tidak dapat dihapus. Pastikan akun Super Admin masih memiliki minimal 1 toko aktif lainnya.'
+            },
+            corsHeaders
+          );
+        }
       }
 
       // Hapus toko (ON DELETE CASCADE membersihkan data operasional toko)

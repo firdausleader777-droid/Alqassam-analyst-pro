@@ -40,6 +40,7 @@ interface ManagedStoreRow {
   owner_email?: string | null;
   last_login_at?: string | null;
   is_super_admin_store?: boolean;
+  can_delete_store?: boolean;
   product_count?: number;
   transaction_count?: number;
   last_transaction_at?: string | null;
@@ -300,7 +301,7 @@ export function SuperAdminView() {
   const openDeleteModal = (store: ManagedStoreRow) => {
     setDeletingStore(store);
     setConfirmDeleteName('');
-    setDeleteAuthUsers(true);
+    setDeleteAuthUsers(!store.is_super_admin_store);
     setErrorMsg(null);
   };
 
@@ -619,10 +620,10 @@ export function SuperAdminView() {
                           Edit
                         </button>
 
-                        {store.is_super_admin_store ? (
+                        {store.is_super_admin_store && store.can_delete_store === false ? (
                           <span
                             className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10.5px] font-semibold text-amber-300"
-                            title="Toko milik akun Super Admin dilindungi dan tidak dapat dihapus"
+                            title="Toko utama/terakhir milik akun Super Admin dilindungi dan tidak dapat dihapus"
                           >
                             <ShieldCheck className="h-3 w-3" />
                             Utama
@@ -633,7 +634,11 @@ export function SuperAdminView() {
                             disabled={busyId !== null}
                             onClick={() => openDeleteModal(store)}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-950/40 hover:bg-rose-500/20 disabled:opacity-40 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 cursor-pointer"
-                            title="Hapus permanen toko & pengguna"
+                            title={
+                              store.is_super_admin_store
+                                ? 'Hapus cabang toko ini (akun Super Admin & toko utama tetap aman)'
+                                : 'Hapus permanen toko & pengguna'
+                            }
                           >
                             <Trash2 className="h-3 w-3" />
                             Hapus
@@ -812,6 +817,15 @@ export function SuperAdminView() {
               </div>
             </div>
 
+            {deletingStore.is_super_admin_store && (
+              <div className="mb-3.5 flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-950/25 p-2.5 text-[11px] text-amber-200">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                <span>
+                  Ini adalah <b>toko cabang</b> yang terhubung ke akun Super Admin. Akun login Super Admin dan toko utama lainnya akan <b>tetap aman &amp; tidak terhapus</b>.
+                </span>
+              </div>
+            )}
+
             <form onSubmit={handleConfirmDelete} className="space-y-3.5">
               <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
                 <input
@@ -821,7 +835,7 @@ export function SuperAdminView() {
                   className="mt-0.5 rounded border-slate-600 bg-slate-950 text-rose-500 focus:ring-rose-500"
                 />
                 <span>
-                  Hapus juga akun login (email) owner &amp; kasir yang tidak terhubung ke toko lain, agar email bisa didaftarkan ulang bila diperlukan.
+                  Hapus juga akun login (email) kasir/owner non-Super Admin yang tidak terhubung ke toko lain, agar email bisa didaftarkan ulang bila diperlukan.
                 </span>
               </label>
 
