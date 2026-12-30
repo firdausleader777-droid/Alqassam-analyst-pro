@@ -39,7 +39,9 @@ interface MemberRow {
 
 interface CashierManagementProps {
   users?: User[];
-  onSaveUser?: (user: User) => void | Promise<boolean>;
+  onSaveUser?: (
+    user: User
+  ) => void | boolean | Promise<boolean | { ok: boolean; error?: string }>;
 }
 
 const ASSIGNABLE_CASHIER_MENUS = ALL_MENU_PERMISSIONS.filter(
@@ -290,11 +292,20 @@ export function CashierManagement({
         role: 'kasir',
         permissions: cleanPerms
       };
-      const ok = await onSaveUser(payload);
+      const result = await onSaveUser(payload);
       setPermTarget(null);
-      if (ok === false) {
+      const isFailed =
+        result === false ||
+        (typeof result === 'object' && result !== null && result.ok === false);
+      const detailError =
+        typeof result === 'object' && result !== null && result.error
+          ? result.error
+          : null;
+      if (isFailed) {
         setErrorMsg(
-          `Hak akses "${permTarget.full_name}" tersimpan lokal, namun belum berhasil dikirim ke Cloud. Periksa koneksi lalu coba simpan ulang.`
+          detailError
+            ? `Hak akses "${permTarget.full_name}" gagal dikirim ke Cloud: ${detailError}`
+            : `Hak akses "${permTarget.full_name}" tersimpan lokal, namun belum berhasil dikirim ke Cloud. Periksa koneksi lalu coba simpan ulang.`
         );
       } else {
         setSuccessMsg(

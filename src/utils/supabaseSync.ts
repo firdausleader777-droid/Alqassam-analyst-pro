@@ -1591,46 +1591,111 @@ export async function fetchRemoteStoreSettings(
 // ----------------------------------------------------------------------------
 // APP USERS & CASHIERS
 // ----------------------------------------------------------------------------
+export async function pushUserToSupabaseDetailed(
+  client: SupabaseClient,
+  user: User,
+  storeId?: string,
+  allowAuthRetry = true
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const cleanUsername = user.username.trim().toLowerCase();
+    const permsJson =
+      user.permissions && user.permissions.length > 0
+        ? JSON.stringify(user.permissions)
+        : null;
+
+    const fullPayload = {
+      username: cleanUsername,
+      ...(storeId ? { store_id: storeId } : {}),
+      password: user.password || 'SAAS_AUTH_MANAGED',
+      name: user.name,
+      role: user.role,
+      permissions: permsJson
+    };
+
+    const embeddedName = permsJson ? `${user.name}:::perms:${permsJson}` : user.name;
+    const fallbackPayload = {
+      username: cleanUsername,
+      ...(storeId ? { store_id: storeId } : {}),
+      password: user.password || 'SAAS_AUTH_MANAGED',
+      name: embeddedName,
+      role: user.role
+    };
+
+    const saveRow = async (
+      payload: Record<string, unknown>
+    ): Promise<{ code?: string; message: string } | null> => {
+      // Gunakan SELECT lalu UPDATE/INSERT agar tidak gagal 42P10 bila PK/UNIQUE (store_id, username) belum terpasang
+      let existQuery = client
+        .from('app_users')
+        .select('username')
+        .eq('username', cleanUsername);
+      if (storeId) {
+        existQuery = existQuery.eq('store_id', storeId);
+      }
+
+      const { data: existing, error: selErr } = await existQuery.maybeSingle();
+      if (selErr) {
+        return { code: selErr.code, message: selErr.message };
+      }
+
+      if (existing) {
+        let updQuery = client
+          .from('app_users')
+          .update(payload)
+          .eq('username', cleanUsername);
+        if (storeId) {
+          updQuery = updQuery.eq('store_id', storeId);
+        }
+        const { error: updErr } = await updQuery;
+        return updErr ? { code: updErr.code, message: updErr.message } : null;
+      }
+
+      const { error: insErr } = await client.from('app_users').insert(payload);
+      return insErr ? { code: insErr.code, message: insErr.message } : null;
+    };
+
+    let err = await saveRow(fullPayload);
+
+    // Retry sekali dengan refresh session jika 42501 (permission denied / sesi kadaluarsa)
+    if (err && err.code === '42501' && allowAuthRetry) {
+      const { data: refreshed } = await client.auth.refreshSession();
+      if (refreshed?.session?.access_token) {
+        return pushUserToSupabaseDetailed(client, user, storeId, false);
+      }
+    }
+
+    // Fallback tanpa kolom `permissions` hanya bila kolom tersebut benar-benar belum ada
+    if (
+      err &&
+      (err.code === 'PGRST204' ||
+        /column.*permissions.*does not exist/i.test(err.message) ||
+        /could not find.*permissions/i.test(err.message))
+    ) {
+      err = await saveRow(fallbackPayload);
+    }
+
+    if (err) {
+      const detail = err.code ? `[${err.code}] ${err.message}` : err.message;
+      console.error('Gagal push user ke Supabase:', detail);
+      return { ok: false, error: detail };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    console.error('Error pushUserToSupabaseDetailed:', detail);
+    return { ok: false, error: detail };
+  }
+}
+
 export async function pushUserToSupabase(
   client: SupabaseClient,
   user: User,
   storeId?: string
 ): Promise<boolean> {
-  try {
-    const cleanUsername = user.username.trim().toLowerCase();
-    const permsJson = user.permissions && user.permissions.length > 0 ? JSON.stringify(user.permissions) : null;
-    const conflictKey = storeId ? 'store_id,username' : 'username';
-
-    const payload = {
-      username: cleanUsername,
-      ...(storeId ? { store_id: storeId } : {}),
-      password: user.password,
-      name: user.name,
-      role: user.role,
-      permissions: permsJson
-    };
-    const { error } = await client.from('app_users').upsert(payload, { onConflict: conflictKey });
-
-    if (error) {
-      const embeddedName = permsJson ? `${user.name}:::perms:${permsJson}` : user.name;
-      const fallbackPayload = {
-        username: cleanUsername,
-        ...(storeId ? { store_id: storeId } : {}),
-        password: user.password,
-        name: embeddedName,
-        role: user.role
-      };
-      const { error: fbErr } = await client.from('app_users').upsert(fallbackPayload, { onConflict: conflictKey });
-      if (fbErr) {
-        console.warn('Gagal push user ke Supabase:', fbErr.message);
-        return false;
-      }
-    }
-    return true;
-  } catch (err) {
-    console.warn('Error pushUserToSupabase:', err);
-    return false;
-  }
+  const res = await pushUserToSupabaseDetailed(client, user, storeId);
+  return res.ok;
 }
 
 export async function deleteUserFromSupabase(

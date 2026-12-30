@@ -51,7 +51,7 @@ import {
   fetchRemoteStoreSettings,
   pushStoreSettingsToSupabase,
   fetchRemoteUsers,
-  pushUserToSupabase,
+  pushUserToSupabaseDetailed,
   deleteUserFromSupabase,
   fetchRemoteSuppliers,
   pushSupplierToSupabase,
@@ -2091,7 +2091,9 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   };
 
   // Save or Update User with custom menu permissions
-  const handleSaveUser = async (u: User): Promise<boolean> => {
+  const handleSaveUser = async (
+    u: User
+  ): Promise<{ ok: boolean; error?: string }> => {
     const existingIdx = users.findIndex((x) => x.username.toLowerCase() === u.username.toLowerCase());
     let updatedUsers: User[];
     if (existingIdx >= 0) {
@@ -2114,18 +2116,20 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
         : null);
 
     if (client) {
-      const ok = await pushUserToSupabase(client, u, effectiveStoreId);
-      if (!ok) {
+      const res = await pushUserToSupabaseDetailed(client, u, effectiveStoreId);
+      if (!res.ok) {
         enqueuePendingSync('upsert_user', u);
-        setRealtimeNotification(`⚠️ Hak akses ${u.name} tersimpan lokal, menunggu sinkronisasi Cloud.`);
-        setTimeout(() => setRealtimeNotification(null), 4000);
-        return false;
+        setRealtimeNotification(
+          `⚠️ Gagal menyimpan hak akses ${u.name} ke Cloud: ${res.error || 'kesalahan tidak diketahui'}`
+        );
+        setTimeout(() => setRealtimeNotification(null), 5000);
+        return res;
       }
       setRealtimeNotification(`✅ Hak akses ${u.name} berhasil disimpan ke Cloud`);
       setTimeout(() => setRealtimeNotification(null), 3000);
-      return true;
+      return { ok: true };
     }
-    return true;
+    return { ok: false, error: 'Koneksi Supabase belum aktif.' };
   };
 
   const handleDeleteUser = (delUsername: string) => {
