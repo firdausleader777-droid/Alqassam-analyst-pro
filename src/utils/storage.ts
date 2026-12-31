@@ -11,8 +11,42 @@ import {
   PurchaseOrderItem
 } from '../types';
 
+const deferredWrites = new Map<string, { val: unknown; timer: number }>();
+
+function flushDeferredKey(k: string): void {
+  const entry = deferredWrites.get(k);
+  if (!entry) return;
+  window.clearTimeout(entry.timer);
+  deferredWrites.delete(k);
+  try {
+    localStorage.setItem('aq_' + k, JSON.stringify(entry.val));
+  } catch (e) {
+    console.warn('DB.setDeferred failed (quota or storage issue)', k, e);
+  }
+}
+
+export function flushAllDeferredDbWrites(): void {
+  const keys = Array.from(deferredWrites.keys());
+  for (const k of keys) {
+    flushDeferredKey(k);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushAllDeferredDbWrites);
+  window.addEventListener('beforeunload', flushAllDeferredDbWrites);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushAllDeferredDbWrites();
+    }
+  });
+}
+
 export const DB = {
   get<T>(k: string, defaultVal: T): T {
+    if (deferredWrites.has(k)) {
+      return deferredWrites.get(k)!.val as T;
+    }
     try {
       const v = localStorage.getItem('aq_' + k);
       return v ? JSON.parse(v) : defaultVal;
@@ -21,6 +55,11 @@ export const DB = {
     }
   },
   set<T>(k: string, val: T): boolean {
+    const existing = deferredWrites.get(k);
+    if (existing) {
+      window.clearTimeout(existing.timer);
+      deferredWrites.delete(k);
+    }
     try {
       localStorage.setItem('aq_' + k, JSON.stringify(val));
       return true;
@@ -29,7 +68,20 @@ export const DB = {
       return false;
     }
   },
+  setDeferred<T>(k: string, val: T, delayMs = 250): void {
+    const existing = deferredWrites.get(k);
+    if (existing) {
+      window.clearTimeout(existing.timer);
+    }
+    const timer = window.setTimeout(() => flushDeferredKey(k), delayMs);
+    deferredWrites.set(k, { val, timer });
+  },
   remove(k: string): void {
+    const existing = deferredWrites.get(k);
+    if (existing) {
+      window.clearTimeout(existing.timer);
+      deferredWrites.delete(k);
+    }
     try {
       localStorage.removeItem('aq_' + k);
     } catch (e) {

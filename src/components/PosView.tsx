@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import { Product, CartItem, Transaction, TransactionItem } from '../types';
 import { formatRupiah, playBeep, playErrorBeep } from '../utils/storage';
 import {
@@ -93,6 +93,9 @@ export function PosView({
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qris' | 'transfer' | 'card'>('cash');
   const [cashReceived, setCashReceived] = useState<number>(0);
 
+  const deferredSearchTerm = useDeferredValue(searchTerm);
+  const [visibleLimit, setVisibleLimit] = useState<number>(60);
+
   // Extract unique categories
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -104,17 +107,26 @@ export function PosView({
 
   // Filtered Products
   const filteredProducts = useMemo(() => {
+    const term = deferredSearchTerm.trim().toLowerCase();
     return products.filter((p) => {
-      const matchCategory = selectedCategory === 'all' || p.category === selectedCategory;
-      const term = searchTerm.trim().toLowerCase();
-      const matchSearch =
-        !term ||
+      if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
+      if (!term) return true;
+      return (
         p.name.toLowerCase().includes(term) ||
         p.sku.toLowerCase().includes(term) ||
-        (p.barcode || '').toLowerCase().includes(term);
-      return matchCategory && matchSearch;
+        (p.barcode || '').toLowerCase().includes(term)
+      );
     });
-  }, [products, selectedCategory, searchTerm]);
+  }, [products, selectedCategory, deferredSearchTerm]);
+
+  useEffect(() => {
+    setVisibleLimit(60);
+  }, [deferredSearchTerm, selectedCategory, catalogLayout]);
+
+  const visibleProducts = useMemo(
+    () => filteredProducts.slice(0, visibleLimit),
+    [filteredProducts, visibleLimit]
+  );
 
   // Add to Cart
   const handleAddToCart = (product: Product) => {
@@ -649,7 +661,7 @@ export function PosView({
               </div>
             ) : catalogLayout === 'grid' ? (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 gap-2.5">
-                {filteredProducts.map((p) => {
+                {visibleProducts.map((p) => {
                   const isUsingGrosir = priceMode === 'grosir';
                   const price = isUsingGrosir ? p.grosir : p.retail;
                   const isEmpty = p.stock <= 0;
@@ -715,7 +727,7 @@ export function PosView({
             ) : (
               /* Compact List View (Fast Retail) */
               <div className="space-y-1.5">
-                {filteredProducts.map((p) => {
+                {visibleProducts.map((p) => {
                   const isUsingGrosir = priceMode === 'grosir';
                   const price = isUsingGrosir ? p.grosir : p.retail;
                   const isEmpty = p.stock <= 0;
@@ -772,6 +784,17 @@ export function PosView({
                     </button>
                   );
                 })}
+              </div>
+            )}
+            {filteredProducts.length > visibleLimit && (
+              <div className="pt-3 pb-1 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((prev) => prev + 60)}
+                  className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 hover:border-amber-400/60 text-xs font-bold text-amber-300 transition-colors"
+                >
+                  Tampilkan Lebih Banyak (sisa {(filteredProducts.length - visibleLimit).toLocaleString('id-ID')} produk)
+                </button>
               </div>
             )}
           </div>

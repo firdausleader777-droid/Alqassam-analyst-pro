@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue, useEffect } from 'react';
 import {
   Branding,
   PrinterConfig,
@@ -25,7 +25,9 @@ import {
   RefreshCw,
   CheckSquare,
   Square,
-  Plus
+  Plus,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 interface PurchaseOrderSheetTabProps {
@@ -55,6 +57,9 @@ export function PurchaseOrderSheetTab({
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [printInitialMode, setPrintInitialMode] = useState<PoPrintFormatMode>('a4');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [poPage, setPoPage] = useState<number>(1);
+  const [poPageSize, setPoPageSize] = useState<number>(50);
+  const deferredProductSearch = useDeferredValue(productSearch);
 
   const selectedSupplierFilter = sheet.supplierId || '';
 
@@ -94,19 +99,35 @@ export function PurchaseOrderSheetTab({
   );
 
   const searchResults = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
+    const q = deferredProductSearch.trim().toLowerCase();
     if (!q) return [];
-    return products
-      .filter((p) => {
-        if (selectedSupplierFilter && p.supplierId !== selectedSupplierFilter) return false;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          p.sku.toLowerCase().includes(q) ||
-          (p.barcode || '').toLowerCase().includes(q)
-        );
-      })
-      .slice(0, 20);
-  }, [products, productSearch, selectedSupplierFilter]);
+    const results: Product[] = [];
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      if (selectedSupplierFilter && p.supplierId !== selectedSupplierFilter) continue;
+      if (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode || '').toLowerCase().includes(q)
+      ) {
+        results.push(p);
+        if (results.length >= 20) break;
+      }
+    }
+    return results;
+  }, [products, deferredProductSearch, selectedSupplierFilter]);
+
+  useEffect(() => {
+    setPoPage(1);
+  }, [selectedSupplierFilter, poPageSize]);
+
+  const totalPoPages = Math.max(1, Math.ceil(displayedItems.length / poPageSize));
+  const safePoPage = Math.min(poPage, totalPoPages);
+  const poStartIdx = (safePoPage - 1) * poPageSize;
+  const paginatedPoItems = useMemo(
+    () => displayedItems.slice(poStartIdx, poStartIdx + poPageSize),
+    [displayedItems, poStartIdx, poPageSize]
+  );
 
   const existingIdSet = useMemo(() => new Set(sheet.items.map((i) => i.productId)), [sheet.items]);
 
@@ -548,7 +569,7 @@ export function PurchaseOrderSheetTab({
                   </td>
                 </tr>
               ) : (
-                displayedItems.map((item, idx) => {
+                paginatedPoItems.map((item, idx) => {
                   const isEmpty = item.currentStock <= 0;
                   const isLow = !isEmpty && item.currentStock <= item.minStock;
                   const subtotal = (Number(item.orderQty) || 0) * (Number(item.estimatedCost) || 0);
@@ -561,7 +582,7 @@ export function PurchaseOrderSheetTab({
                       }`}
                     >
                       <td className="py-2 px-3 text-center font-mono text-slate-400 tabular-nums">
-                        {idx + 1}
+                        {poStartIdx + idx + 1}
                       </td>
                       <td className="py-2 px-2 text-center">
                         <button
@@ -667,6 +688,55 @@ export function PurchaseOrderSheetTab({
             </tbody>
           </table>
         </div>
+
+        {displayedItems.length > 50 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/60 px-4 py-2.5 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span>
+                Menampilkan <b className="text-white tabular-nums">{poStartIdx + 1}</b>–
+                <b className="text-white tabular-nums">
+                  {Math.min(poStartIdx + poPageSize, displayedItems.length)}
+                </b>{' '}
+                dari <b className="text-amber-400 tabular-nums">{displayedItems.length}</b> item
+              </span>
+              <select
+                value={poPageSize}
+                onChange={(e) => setPoPageSize(Number(e.target.value))}
+                aria-label="Jumlah baris PO per halaman"
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-amber-400 focus:outline-none cursor-pointer"
+              >
+                <option value={50}>50 / hal</option>
+                <option value={100}>100 / hal</option>
+                <option value={200}>200 / hal</option>
+              </select>
+            </div>
+            {totalPoPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePoPage <= 1}
+                  onClick={() => setPoPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Sebelumnya
+                </button>
+                <span className="px-2 font-mono text-[11px] text-slate-300 tabular-nums">
+                  {safePoPage} / {totalPoPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePoPage >= totalPoPages}
+                  onClick={() => setPoPage((p) => Math.min(totalPoPages, p + 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer"
+                >
+                  Berikutnya
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Print Modal (A4 & Thermal 58mm / 80mm) */}

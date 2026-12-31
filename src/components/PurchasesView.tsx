@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Branding,
@@ -31,7 +31,9 @@ import {
   FileSpreadsheet,
   ClipboardList,
   AlertTriangle,
-  X
+  X,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 interface PurchasesViewProps {
@@ -90,10 +92,51 @@ export function PurchasesView({
   const [note, setNote] = useState('');
   const [uploadStatus, setUploadStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [resyncingId, setResyncingId] = useState<string | null>(null);
+  const [historyPage, setHistoryPage] = useState<number>(1);
+  const HISTORY_PAGE_SIZE = 50;
+  const deferredProductSearch = useDeferredValue(productSearch);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const totalAllPurchases = purchases.reduce((sum, p) => sum + p.total, 0);
+  const supplierMap = useMemo(() => {
+    const map = new Map<string, Supplier>();
+    for (let i = 0; i < suppliers.length; i++) {
+      map.set(suppliers[i].id, suppliers[i]);
+    }
+    return map;
+  }, [suppliers]);
+
+  const totalAllPurchases = useMemo(
+    () => purchases.reduce((sum, p) => sum + p.total, 0),
+    [purchases]
+  );
+
+  const modalFilteredProducts = useMemo(() => {
+    const q = deferredProductSearch.trim().toLowerCase();
+    if (!q) return [];
+    const results: Product[] = [];
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      if (
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode && p.barcode.toLowerCase().includes(q))
+      ) {
+        results.push(p);
+        if (results.length >= 30) break;
+      }
+    }
+    return results;
+  }, [products, deferredProductSearch]);
+
+  const reversedPurchases = useMemo(() => purchases.slice().reverse(), [purchases]);
+  const totalHistoryPages = Math.max(1, Math.ceil(reversedPurchases.length / HISTORY_PAGE_SIZE));
+  const safeHistoryPage = Math.min(historyPage, totalHistoryPages);
+  const historyStartIdx = (safeHistoryPage - 1) * HISTORY_PAGE_SIZE;
+  const paginatedPurchases = useMemo(
+    () => reversedPurchases.slice(historyStartIdx, historyStartIdx + HISTORY_PAGE_SIZE),
+    [reversedPurchases, historyStartIdx]
+  );
 
   // Add an item to restock list
   const handleAddItem = (prod: Product, defaultQty: number = 1) => {
@@ -192,14 +235,20 @@ export function PurchasesView({
       });
     }
 
-    // 1. Update existing products matching by ID or Name while preserving older FIFO batches
+    // 1. O(1) lookup index untuk mencocokkan item restok ke 5.000+ produk tanpa nested loop
+    const itemByProductId = new Map<string, PurchaseItem>();
+    const itemByName = new Map<string, PurchaseItem>();
+    for (let i = 0; i < purchaseItems.length; i++) {
+      const it = purchaseItems[i];
+      if (it.productId) itemByProductId.set(it.productId, it);
+      if (it.name) itemByName.set(it.name.trim().toLowerCase(), it);
+    }
+
     const processedProductIds = new Set<string>();
     const updatedProducts: Product[] = products.map((p) => {
-      const line = purchaseItems.find(
-        (item) =>
-          item.productId === p.id ||
-          (p.name && item.name && p.name.trim().toLowerCase() === item.name.trim().toLowerCase())
-      );
+      const line =
+        itemByProductId.get(p.id) ||
+        (p.name ? itemByName.get(p.name.trim().toLowerCase()) : undefined);
       if (line) {
         processedProductIds.add(p.id);
         if (line.productId) processedProductIds.add(line.productId);
@@ -263,13 +312,18 @@ export function PurchasesView({
       }
     }
 
-    // Align item.productId in savedPurchase.items with the final product IDs
+    // Align item.productId in savedPurchase.items with the final product IDs (O(1) lookup)
+    const prodById = new Map<string, Product>();
+    const prodByName = new Map<string, Product>();
+    for (let i = 0; i < updatedProducts.length; i++) {
+      const p = updatedProducts[i];
+      prodById.set(p.id, p);
+      if (p.name) prodByName.set(p.name.trim().toLowerCase(), p);
+    }
     const finalPurchaseItems: PurchaseItem[] = purchaseItems.map((item) => {
-      const match = updatedProducts.find(
-        (p) =>
-          p.id === item.productId ||
-          (p.name && item.name && p.name.trim().toLowerCase() === item.name.trim().toLowerCase())
-      );
+      const match =
+        prodById.get(item.productId) ||
+        (item.name ? prodByName.get(item.name.trim().toLowerCase()) : undefined);
       return {
         ...item,
         productId: match ? match.id : item.productId
@@ -337,6 +391,16 @@ export function PurchasesView({
           return isNaN(n) ? def : n;
         };
 
+        const bySku = new Map<string, Product>();
+        const byBarcode = new Map<string, Product>();
+        const byName = new Map<string, Product>();
+        for (let i = 0; i < products.length; i++) {
+          const p = products[i];
+          if (p.sku) bySku.set(p.sku.toLowerCase(), p);
+          if (p.barcode) byBarcode.set(p.barcode, p);
+          if (p.name) byName.set(p.name.trim().toLowerCase(), p);
+        }
+
         const parsedItems: PurchaseItem[] = [];
 
         for (const row of rows) {
@@ -364,12 +428,10 @@ export function PurchasesView({
             0
           );
 
-          // Find if this product already exists in current products list
-          const matchedProd = products.find(
-            (p) =>
-              (skuVal && ((p.sku && p.sku.toLowerCase() === skuVal.toLowerCase()) || (p.barcode && p.barcode === skuVal))) ||
-              (p.name && p.name.trim().toLowerCase() === cleanName.toLowerCase())
-          );
+          // O(1) lookup for matching existing products
+          const matchedProd =
+            (skuVal ? bySku.get(skuVal.toLowerCase()) || byBarcode.get(skuVal) : undefined) ||
+            byName.get(cleanName.toLowerCase());
 
           const productId = matchedProd ? matchedProd.id : `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           const finalBuy = buyVal > 0 ? buyVal : matchedProd ? matchedProd.buy : 0;
@@ -600,12 +662,9 @@ export function PurchasesView({
                   </td>
                 </tr>
               ) : (
-                purchases
-                  .slice()
-                  .reverse()
-                  .map((p) => {
-                    const supplier = suppliers.find((s) => s.id === p.supplierId);
-                    const isResyncingThis = resyncingId === p.id;
+                paginatedPurchases.map((p) => {
+                  const supplier = p.supplierId ? supplierMap.get(p.supplierId) : undefined;
+                  const isResyncingThis = resyncingId === p.id;
                     return (
                       <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
@@ -673,6 +732,40 @@ export function PurchasesView({
             </tbody>
           </table>
         </div>
+        {totalHistoryPages > 1 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/60 px-4 py-2.5 text-xs text-slate-400">
+            <span>
+              Menampilkan <b className="text-white tabular-nums">{historyStartIdx + 1}</b>–
+              <b className="text-white tabular-nums">
+                {Math.min(historyStartIdx + HISTORY_PAGE_SIZE, reversedPurchases.length)}
+              </b>{' '}
+              dari <b className="text-amber-400 tabular-nums">{reversedPurchases.length}</b> faktur
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safeHistoryPage <= 1}
+                onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Sebelumnya
+              </button>
+              <span className="px-2 font-mono text-[11px] text-slate-300 tabular-nums">
+                {safeHistoryPage} / {totalHistoryPages}
+              </span>
+              <button
+                type="button"
+                disabled={safeHistoryPage >= totalHistoryPages}
+                onClick={() => setHistoryPage((p) => Math.min(totalHistoryPages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 cursor-pointer"
+              >
+                Berikutnya
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Record / Edit Purchase Modal */}
@@ -769,15 +862,7 @@ export function PurchasesView({
 
                 {productSearch && (
                   <div className="mt-2 max-h-52 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-2 divide-y divide-slate-850 shadow-lg">
-                    {products
-                      .filter(
-                        (p) =>
-                          p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-                          p.sku.toLowerCase().includes(productSearch.toLowerCase()) ||
-                          p.barcode?.toLowerCase().includes(productSearch.toLowerCase())
-                      )
-                      .slice(0, 30)
-                      .map((p) => (
+                    {modalFilteredProducts.map((p) => (
                         <div
                           key={p.id}
                           onClick={() => {

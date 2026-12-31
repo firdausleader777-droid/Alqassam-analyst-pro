@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import { Product, Supplier } from '../types';
 import { formatRupiah, downloadSampleProductTemplate } from '../utils/storage';
 import {
@@ -22,6 +22,8 @@ import {
   FileSpreadsheet,
   ArrowRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Check
 } from 'lucide-react';
@@ -64,6 +66,9 @@ export function ProductManagement({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [poFeedback, setPoFeedback] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const deferredSearchTerm = useDeferredValue(searchTerm);
 
   // Form State
   const [form, setForm] = useState<Partial<Product>>({
@@ -80,7 +85,18 @@ export function ProductManagement({
     grosirMin: 6
   });
 
-  const categories = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
+  const categories = useMemo(
+    () => Array.from(new Set(products.map((p) => p.category).filter(Boolean))),
+    [products]
+  );
+
+  const supplierMap = useMemo(() => {
+    const map = new Map<string, Supplier>();
+    for (let i = 0; i < suppliers.length; i++) {
+      map.set(suppliers[i].id, suppliers[i]);
+    }
+    return map;
+  }, [suppliers]);
 
   const handleOpenAdd = () => {
     setEditingProduct(null);
@@ -155,43 +171,63 @@ export function ProductManagement({
     }
   }, [scannerResult, isModalOpen, onClearScannerResult]);
 
-  // Filtered Products (Memoized for high performance and zero typing lag)
-  const filteredProducts = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    return products.filter((p) => {
-      const matchesSearch =
-        !term ||
-        p.name.toLowerCase().includes(term) ||
-        p.sku.toLowerCase().includes(term) ||
-        (p.barcode || '').toLowerCase().includes(term);
-
-      const matchesCategory = selectedCategory === 'all' || p.category === selectedCategory;
-
-      let matchesStock = true;
-      if (stockFilter === 'low') {
-        matchesStock = p.stock > 0 && p.stock <= (p.minStock ?? 5);
-      } else if (stockFilter === 'empty') {
-        matchesStock = p.stock <= 0;
-      } else if (stockFilter === 'below_cost') {
-        matchesStock = checkProductPriceHealth(p).hasAnyIssue;
-      }
-
-      return matchesSearch && matchesCategory && matchesStock;
-    });
-  }, [products, searchTerm, selectedCategory, stockFilter]);
-
-  const { lowStockCount, emptyStockCount, underCostCount } = useMemo(() => {
+  const { lowStockCount, emptyStockCount, underCostCount, underCostIdSet } = useMemo(() => {
     let low = 0;
     let empty = 0;
     let underCost = 0;
+    const underSet = new Set<string>();
     for (let i = 0; i < products.length; i++) {
       const p = products[i];
       if (p.stock <= 0) empty++;
       else if (p.stock <= (p.minStock ?? 5)) low++;
-      if (checkProductPriceHealth(p).hasAnyIssue) underCost++;
+      if (checkProductPriceHealth(p).hasAnyIssue) {
+        underCost++;
+        underSet.add(p.id);
+      }
     }
-    return { lowStockCount: low, emptyStockCount: empty, underCostCount: underCost };
+    return {
+      lowStockCount: low,
+      emptyStockCount: empty,
+      underCostCount: underCost,
+      underCostIdSet: underSet
+    };
   }, [products]);
+
+  // Filtered Products (Memoized + deferred search for zero typing lag on 5,000+ products)
+  const filteredProducts = useMemo(() => {
+    const term = deferredSearchTerm.trim().toLowerCase();
+    return products.filter((p) => {
+      if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
+
+      if (stockFilter === 'low') {
+        if (!(p.stock > 0 && p.stock <= (p.minStock ?? 5))) return false;
+      } else if (stockFilter === 'empty') {
+        if (p.stock > 0) return false;
+      } else if (stockFilter === 'below_cost') {
+        if (!underCostIdSet.has(p.id)) return false;
+      }
+
+      if (!term) return true;
+      return (
+        p.name.toLowerCase().includes(term) ||
+        p.sku.toLowerCase().includes(term) ||
+        (p.barcode || '').toLowerCase().includes(term)
+      );
+    });
+  }, [products, deferredSearchTerm, selectedCategory, stockFilter, underCostIdSet]);
+
+  // Reset to page 1 when filters or search change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [deferredSearchTerm, selectedCategory, stockFilter, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const paginatedProducts = useMemo(
+    () => filteredProducts.slice(startIdx, startIdx + pageSize),
+    [filteredProducts, startIdx, pageSize]
+  );
 
 
   const poIdSet = useMemo(() => new Set(purchaseOrderProductIds), [purchaseOrderProductIds]);
@@ -533,8 +569,8 @@ export function ProductManagement({
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((p) => {
-                  const supplier = suppliers.find((s) => s.id === p.supplierId);
+                paginatedProducts.map((p) => {
+                  const supplier = p.supplierId ? supplierMap.get(p.supplierId) : undefined;
                   const minStk = p.minStock ?? 5;
                   const isEmpty = p.stock <= 0;
                   const isLow = !isEmpty && p.stock <= minStk;
@@ -700,6 +736,62 @@ export function ProductManagement({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar (keeps DOM fast even with 5,000+ products) */}
+        {filteredProducts.length > 0 && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-slate-800 bg-slate-950/60 px-4 py-2.5 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span>
+                Menampilkan{' '}
+                <b className="text-white tabular-nums">{startIdx + 1}</b>–
+                <b className="text-white tabular-nums">
+                  {Math.min(startIdx + pageSize, filteredProducts.length)}
+                </b>{' '}
+                dari{' '}
+                <b className="text-amber-400 tabular-nums">
+                  {filteredProducts.length.toLocaleString('id-ID')}
+                </b>{' '}
+                produk
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                aria-label="Jumlah baris per halaman"
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-amber-400 focus:outline-none cursor-pointer"
+              >
+                <option value={50}>50 / hal</option>
+                <option value={100}>100 / hal</option>
+                <option value={200}>200 / hal</option>
+              </select>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Sebelumnya
+                </button>
+                <span className="px-2 font-mono text-[11px] text-slate-300 tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer"
+                >
+                  Berikutnya
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Modal Tambah / Edit Produk */}

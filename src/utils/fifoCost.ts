@@ -9,12 +9,13 @@ const BATCH_CACHE_KEY = 'product_cost_batches_map';
  */
 export function saveProductBatchesCache(products: Product[]): void {
   const map: Record<string, ProductCostBatch[]> = {};
-  for (const p of products) {
+  for (let i = 0; i < products.length; i++) {
+    const p = products[i];
     if (p.costBatches && p.costBatches.length > 0) {
       map[p.id] = p.costBatches;
     }
   }
-  DB.set(BATCH_CACHE_KEY, map);
+  DB.setDeferred(BATCH_CACHE_KEY, map, 350);
 }
 
 export function getProductBatchesCache(): Record<string, ProductCostBatch[]> {
@@ -99,6 +100,21 @@ export function normalizeBatchesForProduct(product: Product): ProductCostBatch[]
  * Active FIFO cost per unit = oldest non-empty batch unitCost (or product.buy if stock is 0).
  */
 export function getActiveFifoUnitCost(product: Product): number {
+  const stock = Number(product.stock) || 0;
+  if (stock <= 0) {
+    return Math.max(0, Number(product.buy) || 0);
+  }
+  const raw = product.costBatches;
+  // Fast-path tanpa alokasi array untuk katalog besar (5.000+ produk)
+  if (!raw || raw.length === 0) {
+    return Math.max(0, Number(product.buy) || 0);
+  }
+  if (raw.length === 1) {
+    const qty = Number(raw[0].qtyRemaining) || 0;
+    if (qty > 0 && qty >= stock) {
+      return Math.max(0, Number(raw[0].unitCost) || 0);
+    }
+  }
   const batches = normalizeBatchesForProduct(product);
   if (batches.length > 0) {
     return batches[0].unitCost;

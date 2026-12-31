@@ -705,7 +705,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           });
           const merged = Array.from(remoteMap.values());
           setProducts(merged);
-          DB.set('products', merged);
+          DB.setDeferred('products', merged, 250);
           saveProductBatchesCache(merged);
           DB.set('has_seeded_cloud_products', true);
           DB.set('last_product_sync_time', remoteProds.length > 0 ? getMaxUpdatedAt(remoteProds) : syncStartedIso);
@@ -724,7 +724,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           });
           const merged = Array.from(prodMap.values());
           setProducts(merged);
-          DB.set('products', merged);
+          DB.setDeferred('products', merged, 250);
           saveProductBatchesCache(merged);
           DB.set('last_product_sync_time', getMaxUpdatedAt(remoteProds));
         } else {
@@ -998,7 +998,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
                   reconcileRemoteProductWithLocalBatches(updatedProd, batchCache[updatedProd.id])
                 ];
               }
-              DB.set('products', nextList);
+              DB.setDeferred('products', nextList, 250);
               saveProductBatchesCache(nextList);
               return nextList;
             });
@@ -1008,7 +1008,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
           onProductDelete: (prodId) => {
             setProducts((prev) => {
               const nextList = prev.filter((p) => p.id !== prodId);
-              DB.set('products', nextList);
+              DB.setDeferred('products', nextList, 250);
               return nextList;
             });
           },
@@ -1270,7 +1270,7 @@ function PosWorkspace({ supabaseConfig, onSaveSupabaseConfig }: PosWorkspaceProp
   // Save to DB on change & push to Supabase if connected
   const updateProducts = (newProds: Product[]) => {
     setProducts(newProds);
-    DB.set('products', newProds);
+    DB.setDeferred('products', newProds, 300);
     saveProductBatchesCache(newProds);
   };
 

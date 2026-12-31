@@ -720,7 +720,7 @@ export async function fetchRemoteProducts(
 
     const safeSince = toSafeDeltaSince(sinceTimestamp);
 
-    while (from < 10000) {
+    while (from < 25000) {
       let query = client
         .from('products')
         .select('*')
@@ -2195,8 +2195,7 @@ export function parseQuickConnectString(input?: string): { url: string; anonKey:
 
 export const parseQuickConnectHash = parseQuickConnectString;
 
-const STORE_UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const STORE_ID_REGEX = /^[a-zA-Z0-9_-]{3,80}$/;
 
 /**
  * Menghapus seluruh data operasional milik SATU toko (`store_id`) di Supabase Cloud
@@ -2209,7 +2208,7 @@ export async function resetStoreCloudData(
   storeId: string
 ): Promise<{ ok: boolean; error?: string }> {
   const cleanStoreId = String(storeId || '').trim();
-  if (!STORE_UUID_REGEX.test(cleanStoreId)) {
+  if (!STORE_ID_REGEX.test(cleanStoreId)) {
     return { ok: false, error: 'ID toko tidak valid untuk reset data cloud.' };
   }
 
